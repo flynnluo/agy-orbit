@@ -1,0 +1,16 @@
+{
+  "name": "agy-nudge",
+  "displayName": "Agy Nudge",
+  "version": "0.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Lean, ultra-low-latency Rust PreInvocation hook for Antigravity: structured KV progress nudges, per-call active-time tracking, no_ui_session subagent filtering, and per-line CLI diagnostics.",
+  "author": {
+    "name": "Flynn",
+    "url": "https://github.com/flynnluo"
+  },
+  "suggestedPrompts": [
+    "Run agy-nudge status to inspect events, triggers, models, and latency",
+    "Run agy-nudge audit to count injected nudges across transcripts",
+    "Tune agy-nudge thresholds in settings.json"
+  ]
+}

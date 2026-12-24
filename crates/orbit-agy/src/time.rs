@@ -1,0 +1,282 @@
+//! Minimal zero-dependency ISO-8601 UTC/offset parser and epoch helpers.
+
+use std::time::{SystemTime, UNIX_EPOCH};
+
+pub fn now_epoch() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs_f64())
+        .unwrap_or(0.0)
+}
+
+pub fn now_nanos() -> u128 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0)
+}
+
+pub fn now_ms() -> i64 {
+    (now_nanos() / 1_000_000) as i64
+}
+
+pub fn now_ms_u64() -> u64 {
+    (now_nanos() / 1_000_000) as u64
+}
+
+/// Returns local timezone offset east of UTC in minutes (e.g., UTC+8 => +480), clamped to [-720, 840].
+pub fn local_tz_offset_min() -> i32 {
+    #[cfg(unix)]
+    {
+        use std::ffi::{c_char, c_int, c_long};
+        #[repr(C)]
+        struct CTm {
+            tm_sec: c_int,
+            tm_min: c_int,
+            tm_hour: c_int,
+            tm_mday: c_int,
+            tm_mon: c_int,
+            tm_year: c_int,
+            tm_wday: c_int,
+            tm_yday: c_int,
+            tm_isdst: c_int,
+            tm_gmtoff: c_long,
+            tm_zone: *const c_char,
+        }
+        extern "C" {
+            fn localtime_r(timep: *const i64, result: *mut CTm) -> *mut CTm;
+        }
+        let secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs() as i64)
+            .unwrap_or(0);
+        let mut tm = CTm {
+            tm_sec: 0,
+            tm_min: 0,
+            tm_hour: 0,
+            tm_mday: 0,
+            tm_mon: 0,
+            tm_year: 0,
+            tm_wday: 0,
+            tm_yday: 0,
+            tm_isdst: 0,
+            tm_gmtoff: 0,
+            tm_zone: std::ptr::null(),
+        };
+        let ptr = unsafe { localtime_r(&secs, &mut tm) };
+        if ptr.is_null() {
+            return 0;
+        }
+        ((tm.tm_gmtoff / 60) as i32).clamp(-720, 840)
+    }
+    #[cfg(not(unix))]
+    {
+        0
+    }
+}
+
+fn is_leap(y: i64) -> bool {
+    (y % 4 == 0 && y % 100 != 0) || y % 400 == 0
+}
+
+fn days_in_month(y: i64, m: u32) -> u32 {
+    match m {
+        1 | 3 | 5 | 7 | 8 | 10 | 12 => 31,
+        4 | 6 | 9 | 11 => 30,
+        2 => {
+            if is_leap(y) {
+                29
+            } else {
+                28
+            }
+        }
+        _ => 0,
+    }
+}
+
+/// Howard Hinnant's civil-to-days conversion (days since 1970-01-01).
+fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
+    let y = y - if m <= 2 { 1 } else { 0 };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = (y - era * 400) as u64;
+    let m = m as u64;
+    let d = d as u64;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe as i64 - 719_468
+}
+
+/// Inverse civil date conversion from days since 1970-01-01.
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    (y + if m <= 2 { 1 } else { 0 }, m as u32, d as u32)
+}
+
+pub fn format_iso_utc(epoch: f64) -> String {
+    let secs = epoch.floor() as i64;
+    let days = secs.div_euclid(86_400);
+    let sod = secs.rem_euclid(86_400);
+    let (y, m, d) = civil_from_days(days);
+    let hh = sod / 3600;
+    let mm = (sod % 3600) / 60;
+    let ss = sod % 60;
+    format!("{y:04}-{m:02}-{d:02}T{hh:02}:{mm:02}:{ss:02}Z")
+}
+
+fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<u32> {
+    let slice = bytes.get(start..start + len)?;
+    let mut val = 0u32;
+    for &b in slice {
+        if !b.is_ascii_digit() {
+            return None;
+        }
+        val = val * 10 + (b - b'0') as u32;
+    }
+    Some(val)
+}
+
+/// Parse ISO-8601 timestamp (`Z` or `±HH:MM` / `±HHMM`, optional fractional seconds) to POSIX epoch seconds.
+pub fn parse_iso_epoch(s: &str) -> Option<f64> {
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    if b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b't' && b[10] != b' ') {
+        return None;
+    }
+    if b[13] != b':' || b[16] != b':' {
+        return None;
+    }
+
+    let year = parse_digits(b, 0, 4)? as i64;
+    let month = parse_digits(b, 5, 2)?;
+    let day = parse_digits(b, 8, 2)?;
+    let hour = parse_digits(b, 11, 2)?;
+    let minute = parse_digits(b, 14, 2)?;
+    let second = parse_digits(b, 17, 2)?;
+
+    if !(1..=12).contains(&month) || day < 1 || day > days_in_month(year, month) {
+        return None;
+    }
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+
+    let mut idx = 19usize;
+    let mut frac = 0.0f64;
+    if b.get(idx) == Some(&b'.') {
+        idx += 1;
+        let frac_start = idx;
+        let mut scale = 0.1f64;
+        while idx < b.len() && b[idx].is_ascii_digit() {
+            if idx - frac_start < 9 {
+                frac += (b[idx] - b'0') as f64 * scale;
+                scale *= 0.1;
+            }
+            idx += 1;
+        }
+        if idx == frac_start {
+            return None;
+        }
+    }
+
+    let offset_sec: i64 = match b.get(idx) {
+        None => 0,
+        Some(b'Z' | b'z') => {
+            idx += 1;
+            0
+        }
+        Some(&sign @ (b'+' | b'-')) => {
+            idx += 1;
+            let oh = parse_digits(b, idx, 2)?;
+            idx += 2;
+            if b.get(idx) == Some(&b':') {
+                idx += 1;
+            }
+            let om = parse_digits(b, idx, 2)?;
+            idx += 2;
+            if oh > 23 || om > 59 {
+                return None;
+            }
+            let total = oh as i64 * 3600 + om as i64 * 60;
+            if sign == b'+' {
+                total
+            } else {
+                -total
+            }
+        }
+        Some(_) => return None,
+    };
+
+    if idx != b.len() {
+        return None;
+    }
+
+    let days = days_from_civil(year, month, day);
+    let secs = days * 86_400 + hour as i64 * 3600 + minute as i64 * 60 + second as i64 - offset_sec;
+    Some(secs as f64 + frac)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_valid_iso_timestamps() {
+        assert_eq!(parse_iso_epoch("1970-01-01T00:00:00Z"), Some(0.0));
+        assert_eq!(parse_iso_epoch("2000-02-29T12:34:56Z"), Some(951_827_696.0));
+        let frac = parse_iso_epoch("2024-02-29T23:59:59.250Z").unwrap();
+        assert!((frac - 1_709_251_199.25).abs() < 1e-4);
+        let tz_pos = parse_iso_epoch("2026-12-21T20:24:12+08:00").unwrap();
+        let tz_utc = parse_iso_epoch("2026-12-21T12:24:12Z").unwrap();
+        assert!((tz_pos - tz_utc).abs() < 1e-4);
+        let tz_neg = parse_iso_epoch("2026-07-04T06:15:30-05:30").unwrap();
+        let tz_neg_utc = parse_iso_epoch("2026-07-04T11:45:30Z").unwrap();
+        assert!((tz_neg - tz_neg_utc).abs() < 1e-4);
+    }
+
+    #[test]
+    fn rejects_invalid_iso_timestamps() {
+        for bad in [
+            "",
+            "not-a-date",
+            "2026-13-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "2026-12-21T99:00:00Z",
+            "2026-12-21T12:00:00.Z",
+            "2026-12-21T12:00:00Z trailing",
+            "2026-12-21T12:00:00+25:00",
+        ] {
+            assert_eq!(parse_iso_epoch(bad), None, "expected None for {bad}");
+        }
+    }
+
+    #[test]
+    fn round_trips_format_iso_utc() {
+        for ts in [0.0, 951_827_696.0, 1_800_000_000.0] {
+            assert_eq!(parse_iso_epoch(&format_iso_utc(ts)), Some(ts));
+        }
+    }
+
+    #[test]
+    fn local_tz_offset_is_bounded() {
+        let off = local_tz_offset_min();
+        assert!((-720..=840).contains(&off), "unexpected offset: {off}");
+    }
+
+    #[test]
+    fn now_ms_helpers_agree_and_are_positive() {
+        let a = now_ms();
+        let b = now_ms_u64();
+        assert!(a > 1_700_000_000_000);
+        assert!(b.abs_diff(a as u64) < 50);
+    }
+}

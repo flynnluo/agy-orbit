@@ -1,0 +1,231 @@
+/* @agy-orbit/ui design tokens: ultra-native AGY host mapping + subtle per-plugin brand flourish */
+
+:root {
+  color-scheme: light dark;
+
+  /* Host-mapped base palette (zero artificial dimming for exact native AGY fidelity) */
+  --orbit-bg: var(--color-background-primary, #ffffff);
+  --orbit-bg-2: var(--color-background-secondary, #f6f6f8);
+  --orbit-bg-3: var(--color-background-tertiary, #ededf0);
+  --orbit-fg: var(--color-text-primary, #18181b);
+  --orbit-fg-soft: var(--orbit-fg);
+  --orbit-fg-2: var(--color-text-secondary, #4f4f59);
+  --orbit-fg-3: var(--color-text-tertiary, #6b6b76);
+  --orbit-ring: var(--color-ring-primary, #2563eb);
+
+  /* Interactive accent strictly follows host native ring across all plugins */
+  --orbit-accent: var(--orbit-ring);
+  --orbit-accent-hover: color-mix(in srgb, var(--orbit-accent) 88%, #000000);
+  --orbit-accent-fg: var(--color-text-inverse, #ffffff);
+  --orbit-accent-soft: color-mix(in srgb, var(--orbit-accent) 12%, transparent);
+
+  /* Subtle per-plugin brand identity (logo, whisper glow, data-viz flourish only) */
+  --orbit-brand: var(--orbit-ring);
+  --orbit-brand-fg: var(--color-text-inverse, #ffffff);
+  --orbit-glow-x: 10%;
+  --orbit-glow-y: -6%;
+  --orbit-glow-alpha: 5%;
+
+  /* Semantic tones */
+  --orbit-info-fg: var(--color-text-info, #2563eb);
+  --orbit-info-bg: var(--color-background-info, rgba(37, 99, 235, 0.09));
+  --orbit-ok-fg: var(--color-text-success, #16a34a);
+  --orbit-ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.1));
+  --orbit-warn-fg: var(--color-text-warning, #b45309);
+  --orbit-warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.11));
+  --orbit-err-fg: var(--color-text-danger, #dc2626);
+  --orbit-err-bg: var(--color-background-danger, rgba(220, 38, 38, 0.09));
+
+  /* Neutral surface ramps & hairlines */
+  --orbit-subtle: color-mix(in srgb, var(--orbit-fg) 3.2%, transparent);
+  --orbit-muted: color-mix(in srgb, var(--orbit-fg) 5.8%, transparent);
+  --orbit-hover: color-mix(in srgb, var(--orbit-fg) 8.2%, transparent);
+  --orbit-active: color-mix(in srgb, var(--orbit-fg) 11.5%, transparent);
+  --orbit-card: color-mix(in srgb, var(--orbit-bg-2) 72%, var(--orbit-bg));
+  --orbit-hairline: var(--color-border-secondary, color-mix(in srgb, var(--orbit-fg) 10%, transparent));
+  --orbit-hairline-strong: var(--color-border-primary, color-mix(in srgb, var(--orbit-fg) 17%, transparent));
+  --orbit-scroll-thumb: color-mix(in srgb, var(--orbit-fg) 16%, transparent);
+  --orbit-scroll-thumb-hover: color-mix(in srgb, var(--orbit-fg) 32%, transparent);
+
+  /* Typography */
+  --orbit-font: var(
+    --font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    Roboto,
+    sans-serif
+  );
+  --orbit-mono: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    "SF Mono",
+    Menlo,
+    Monaco,
+    "Cascadia Mono",
+    Consolas,
+    monospace
+  );
+
+  /* Compact sidebar scale */
+  --orbit-fs-2xs: 10.5px;
+  --orbit-fs-xs: 11px;
+  --orbit-fs-sm: 11.5px;
+  --orbit-fs-base: 12px;
+  --orbit-fs-body: 13px;
+  --orbit-fs-lg: 14px;
+  --orbit-fs-h1: 15.5px;
+
+  /* Strict 3-tier weight scale */
+  --orbit-fw-regular: 400;
+  --orbit-fw-medium: 500;
+  --orbit-fw-semibold: 600;
+
+  /* Radii */
+  --orbit-r-card: 10px;
+  --orbit-r-md: 7px;
+  --orbit-r-sm: 5px;
+  --orbit-r-pill: 999px;
+
+  /* Shadows */
+  --orbit-shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
+  --orbit-shadow-popover: 0 2px 8px rgba(15, 23, 42, 0.07), 0 14px 34px rgba(15, 23, 42, 0.12);
+  --orbit-shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06);
+}
+
+html[data-theme="light"],
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    color-scheme: dark;
+
+    --orbit-bg: var(--color-background-primary, #131316);
+    --orbit-bg-2: var(--color-background-secondary, #1a1a1f);
+    --orbit-bg-3: var(--color-background-tertiary, #23232a);
+    --orbit-fg: var(--color-text-primary, #ececef);
+    --orbit-fg-soft: var(--orbit-fg);
+    --orbit-fg-2: var(--color-text-secondary, #a8a8b5);
+    --orbit-fg-3: var(--color-text-tertiary, #888896);
+    --orbit-ring: var(--color-ring-primary, #60a5fa);
+
+    --orbit-accent-hover: color-mix(in srgb, var(--orbit-accent) 88%, #ffffff);
+    --orbit-accent-fg: #0b0d12;
+    --orbit-accent-soft: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
+    --orbit-brand-fg: #0b0d12;
+    --orbit-glow-alpha: 6.5%;
+
+    --orbit-info-fg: var(--color-text-info, #60a5fa);
+    --orbit-info-bg: var(--color-background-info, rgba(96, 165, 250, 0.14));
+    --orbit-ok-fg: var(--color-text-success, #4ade80);
+    --orbit-ok-bg: var(--color-background-success, rgba(74, 222, 128, 0.12));
+    --orbit-warn-fg: var(--color-text-warning, #eab33d);
+    --orbit-warn-bg: var(--color-background-warning, rgba(234, 179, 61, 0.13));
+    --orbit-err-fg: var(--color-text-danger, #f27474);
+    --orbit-err-bg: var(--color-background-danger, rgba(242, 116, 116, 0.14));
+
+    --orbit-hairline: var(--color-border-secondary, color-mix(in srgb, var(--orbit-fg) 10%, transparent));
+    --orbit-hairline-strong: var(--color-border-primary, color-mix(in srgb, var(--orbit-fg) 17%, transparent));
+    --orbit-scroll-thumb: color-mix(in srgb, var(--orbit-fg) 18%, transparent);
+    --orbit-scroll-thumb-hover: color-mix(in srgb, var(--orbit-fg) 36%, transparent);
+
+    --orbit-shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.22);
+    --orbit-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.44), 0 18px 42px rgba(0, 0, 0, 0.54);
+    --orbit-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  }
+
+  html:not([data-theme])[data-accent="pulse"] {
+    --orbit-brand: #30b8ff;
+    --orbit-brand-fg: #07131a;
+  }
+
+  html:not([data-theme])[data-accent="colab"] {
+    --orbit-brand: #f0a420;
+    --orbit-brand-fg: #18181b;
+  }
+
+  html:not([data-theme])[data-accent="pi"] {
+    --orbit-glow-alpha: 5.5%;
+  }
+}
+
+html[data-theme="dark"],
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --orbit-bg: var(--color-background-primary, #131316);
+  --orbit-bg-2: var(--color-background-secondary, #1a1a1f);
+  --orbit-bg-3: var(--color-background-tertiary, #23232a);
+  --orbit-fg: var(--color-text-primary, #ececef);
+  --orbit-fg-soft: var(--orbit-fg);
+  --orbit-fg-2: var(--color-text-secondary, #a8a8b5);
+  --orbit-fg-3: var(--color-text-tertiary, #888896);
+  --orbit-ring: var(--color-ring-primary, #60a5fa);
+
+  --orbit-accent-hover: color-mix(in srgb, var(--orbit-accent) 88%, #ffffff);
+  --orbit-accent-fg: #0b0d12;
+  --orbit-accent-soft: color-mix(in srgb, var(--orbit-accent) 16%, transparent);
+  --orbit-brand-fg: #0b0d12;
+  --orbit-glow-alpha: 6.5%;
+
+  --orbit-info-fg: var(--color-text-info, #60a5fa);
+  --orbit-info-bg: var(--color-background-info, rgba(96, 165, 250, 0.14));
+  --orbit-ok-fg: var(--color-text-success, #4ade80);
+  --orbit-ok-bg: var(--color-background-success, rgba(74, 222, 128, 0.12));
+  --orbit-warn-fg: var(--color-text-warning, #eab33d);
+  --orbit-warn-bg: var(--color-background-warning, rgba(234, 179, 61, 0.13));
+  --orbit-err-fg: var(--color-text-danger, #f27474);
+  --orbit-err-bg: var(--color-background-danger, rgba(242, 116, 116, 0.14));
+
+  --orbit-hairline: var(--color-border-secondary, color-mix(in srgb, var(--orbit-fg) 10%, transparent));
+  --orbit-hairline-strong: var(--color-border-primary, color-mix(in srgb, var(--orbit-fg) 17%, transparent));
+  --orbit-scroll-thumb: color-mix(in srgb, var(--orbit-fg) 18%, transparent);
+  --orbit-scroll-thumb-hover: color-mix(in srgb, var(--orbit-fg) 36%, transparent);
+
+  --orbit-shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.22);
+  --orbit-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.44), 0 18px 42px rgba(0, 0, 0, 0.54);
+  --orbit-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+
+/* Per-plugin restrained brand presets (glow + logo + data-viz only; controls stay native) */
+[data-accent="pulse"] {
+  --orbit-brand: #0284c7;
+  --orbit-brand-fg: #ffffff;
+  --orbit-glow-x: 8%;
+  --orbit-glow-y: -4%;
+}
+html[data-theme="dark"] [data-accent="pulse"],
+:root[data-theme="dark"][data-accent="pulse"] {
+  --orbit-brand: #30b8ff;
+  --orbit-brand-fg: #07131a;
+}
+
+[data-accent="colab"] {
+  --orbit-brand: #e37400;
+  --orbit-brand-fg: #ffffff;
+  --orbit-glow-x: 10%;
+  --orbit-glow-y: -6%;
+}
+html[data-theme="dark"] [data-accent="colab"],
+:root[data-theme="dark"][data-accent="colab"] {
+  --orbit-brand: #f0a420;
+  --orbit-brand-fg: #18181b;
+}
+
+[data-accent="pi"] {
+  --orbit-brand: var(--orbit-ring);
+  --orbit-glow-x: 88%;
+  --orbit-glow-y: -6%;
+  --orbit-glow-alpha: 4%;
+}
+html[data-theme="dark"] [data-accent="pi"],
+:root[data-theme="dark"][data-accent="pi"] {
+  --orbit-glow-alpha: 5.5%;
+}

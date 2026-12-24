@@ -1,0 +1,24 @@
+{
+  "name": "agy-orbit",
+  "private": true,
+  "type": "module",
+  "workspaces": [
+    "packages/*",
+    "plugins/*/ui"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p packages/orbit-ui/tsconfig.json --noEmit && tsc -p plugins/agent-pulse/ui/tsconfig.json --noEmit && tsc -p plugins/pi-slice/ui/tsconfig.json --noEmit && tsc -p plugins/colab-slide/ui/tsconfig.json --noEmit",
+    "build:showcase": "node packages/orbit-ui/scripts/build-showcase.mjs",
+    "build:pulse-ui": "node plugins/agent-pulse/ui/build.mjs",
+    "build:pi-ui": "node plugins/pi-slice/ui/build.mjs",
+    "build:colab-ui": "node plugins/colab-slide/ui/build.mjs",
+    "build:ui": "npm run build:showcase && npm run build:pulse-ui && npm run build:pi-ui && npm run build:colab-ui"
+  },
+  "devDependencies": {
+    "@preact/signals": "^2.12.0",
+    "@types/node": "^22.0.0",
+    "esbuild": "^0.25.0",
+    "preact": "^10.29.8",
+    "typescript": "^5.8.0"
+  }
+}
