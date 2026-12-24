@@ -7,6 +7,7 @@ use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Mutex, OnceLock};
 use std::thread;
 use std::time::Duration;
@@ -258,12 +259,53 @@ fn cache() -> &'static Mutex<ModelsCache> {
     CACHE.get_or_init(|| Mutex::new(ModelsCache::default()))
 }
 
+static MODELS_WARMING: AtomicBool = AtomicBool::new(false);
+
+struct WarmingGuard;
+impl Drop for WarmingGuard {
+    fn drop(&mut self) {
+        MODELS_WARMING.store(false, Ordering::Release);
+    }
+}
+
 pub fn get_cached_models() -> Option<Vec<ModelInfo>> {
     let guard = cache().lock().ok()?;
     if guard.has_thinking_maps && !guard.models.is_empty() && now_ms() - guard.at_ms < MODELS_CACHE_TTL_MS {
         return Some(guard.models.clone());
     }
     None
+}
+
+pub fn get_cached_models_any() -> Option<Vec<ModelInfo>> {
+    let guard = cache().lock().ok()?;
+    if !guard.models.is_empty() && now_ms() - guard.at_ms < MODELS_CACHE_TTL_MS {
+        return Some(guard.models.clone());
+    }
+    None
+}
+
+pub fn trigger_models_warmup_async<F>(on_done: F)
+where
+    F: FnOnce(Vec<ModelInfo>) + Send + 'static,
+{
+    if get_cached_models().is_some() {
+        return;
+    }
+    if MODELS_WARMING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    let spawned = thread::Builder::new()
+        .name("pi-models-warmup".to_owned())
+        .spawn(move || {
+            let _guard = WarmingGuard;
+            let models = list_models_offline(false);
+            if !models.is_empty() {
+                on_done(models);
+            }
+        });
+    if spawned.is_err() {
+        MODELS_WARMING.store(false, Ordering::Release);
+    }
 }
 
 pub fn update_models_cache(models: &[ModelInfo]) {

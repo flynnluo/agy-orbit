@@ -253,7 +253,8 @@ export type ServerEventType =
   | "files_updated"
   | "interventions_updated"
   | "session_reset"
-  | "run_settled";
+  | "run_settled"
+  | "models_updated";
 
 export interface ServerEvent {
   seq: number;

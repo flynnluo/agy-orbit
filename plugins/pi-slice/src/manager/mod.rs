@@ -1,6 +1,12 @@
-//! Session manager, bounded event bus with delta coalescing, long-poll, and idle maintenance.
+//! Session manager, long-poll coordination, async model warmup, and idle maintenance.
 
-use crate::models::{get_cached_models, list_models_offline};
+mod event_bus;
+
+pub use event_bus::EventBus;
+
+use crate::models::{
+    get_cached_models, get_cached_models_any, list_models_offline, trigger_models_warmup_async,
+};
 use crate::rpc_session::{CreateSessionOpts, EmitFn, PiRpcSession};
 use crate::sessions::{
     assert_safe_session_path, delete_historical_session_file, list_historical_sessions,
@@ -8,14 +14,14 @@ use crate::sessions::{
 };
 use crate::shared::{gen_id, now_ms};
 use crate::types::{
-    HistoricalSessionInfo, ModelInfo, PollResponse, RunResult, ServerEvent, SessionDetail,
+    HistoricalSessionInfo, ModelInfo, PollResponse, RunResult, SessionDetail,
     SessionMode, SessionSource, SessionStatus, SessionStatusSnapshot, SessionSummary,
 };
-use orbit_mcp::{CancelToken, RingEventLog};
+use orbit_mcp::CancelToken;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -24,133 +30,8 @@ pub const MAX_WARM_SESSIONS: usize = 5;
 const IDLE_TTL_MS: i64 = 30 * 60 * 1000;
 const VIEWER_HEARTBEAT_TTL_MS: i64 = 15 * 1000;
 const DIALOG_AUTOCANCEL_GRACE_MS: i64 = 15 * 1000;
-const EVENT_BUFFER_LIMIT: usize = 2000;
 const MAINTENANCE_INTERVAL_MS: u64 = 5_000;
 const STREAM_BATCH_WINDOW_MS: u64 = 16;
-
-pub fn coalesce_events(events: Vec<ServerEvent>) -> Vec<ServerEvent> {
-    if events.len() <= 1 {
-        return events;
-    }
-    let mut out: Vec<ServerEvent> = Vec::with_capacity(events.len());
-    for ev in events {
-        if ev.event_type == "item_delta" {
-            if let Some(prev) = out.last_mut() {
-                if prev.event_type == "item_delta" && prev.session_key == ev.session_key {
-                    let can_merge = match (prev.payload.as_object(), ev.payload.as_object()) {
-                        (Some(p), Some(c)) => {
-                            let ck = c.get("kind").and_then(Value::as_str);
-                            let pk = p.get("kind").and_then(Value::as_str);
-                            matches!(ck, Some("text_delta" | "thinking_delta"))
-                                && pk == ck
-                                && p.get("itemId") == c.get("itemId")
-                                && p.get("contentIndex") == c.get("contentIndex")
-                                && p.get("delta").and_then(Value::as_str).is_some()
-                                && c.get("delta").and_then(Value::as_str).is_some()
-                        }
-                        _ => false,
-                    };
-                    if can_merge {
-                        let merged = format!(
-                            "{}{}",
-                            prev.payload["delta"].as_str().unwrap(),
-                            ev.payload["delta"].as_str().unwrap()
-                        );
-                        prev.seq = ev.seq;
-                        prev.timestamp = ev.timestamp;
-                        prev.payload.as_object_mut().unwrap().insert("delta".to_owned(), Value::String(merged));
-                        continue;
-                    }
-                }
-            }
-        }
-        out.push(ev);
-    }
-    out
-}
-
-pub struct EventBus {
-    log: RingEventLog<ServerEvent>,
-    sessions_seq: AtomicU64,
-}
-
-impl EventBus {
-    pub fn new() -> Self {
-        Self {
-            log: RingEventLog::new(EVENT_BUFFER_LIMIT),
-            sessions_seq: AtomicU64::new(0),
-        }
-    }
-
-    pub fn emit(&self, event_type: &str, session_key: &str, payload: Value) {
-        if matches!(event_type, "session_added" | "session_updated" | "session_removed") {
-            self.sessions_seq.fetch_add(1, Ordering::SeqCst);
-        }
-        self.log.push_with(|seq| ServerEvent {
-            seq,
-            event_type: event_type.to_owned(),
-            session_key: session_key.to_owned(),
-            timestamp: now_ms(),
-            payload,
-        });
-    }
-
-    pub fn collect(
-        &self,
-        cursor: u64,
-        session_key: Option<&str>,
-        client_sessions_seq: Option<u64>,
-        active_fn: impl FnOnce() -> Vec<SessionSummary>,
-    ) -> (PollResponse, bool, bool) {
-        let (cursor_out, reset, matched) = self
-            .log
-            .snapshot_since(cursor, |e| session_key.is_none_or(|sk| e.session_key == sk));
-        let sessions_seq = self.sessions_seq.load(Ordering::SeqCst);
-        let need_sessions = reset || client_sessions_seq.is_none_or(|s| s != sessions_seq);
-        if reset {
-            return (
-                PollResponse {
-                    cursor: cursor_out,
-                    reset: true,
-                    events: Vec::new(),
-                    sessions: Some(active_fn()),
-                    sessions_seq,
-                    server_time: now_ms(),
-                },
-                true,
-                false,
-            );
-        }
-        let only_deltas = !matched.is_empty() && matched.iter().all(|e| e.event_type == "item_delta");
-        let has_data = !matched.is_empty();
-        (
-            PollResponse {
-                cursor: cursor_out,
-                reset: false,
-                events: coalesce_events(matched),
-                sessions: need_sessions.then(active_fn),
-                sessions_seq,
-                server_time: now_ms(),
-            },
-            has_data,
-            only_deltas,
-        )
-    }
-
-    pub fn wait_for_change(
-        &self,
-        cursor: u64,
-        timeout: Duration,
-        cancel: Option<&CancelToken>,
-        stop: Option<&AtomicBool>,
-    ) {
-        self.log.wait_for_change(cursor, timeout, cancel, stop);
-    }
-
-    pub fn wake_all(&self) {
-        self.log.wake_all();
-    }
-}
 
 pub struct PiSessionManager {
     sessions: Arc<Mutex<HashMap<String, Arc<PiRpcSession>>>>,
@@ -319,6 +200,18 @@ impl PiSessionManager {
             }
         }
         list_models_offline(force)
+    }
+
+
+    pub fn list_models_nonblocking(&self) -> Vec<ModelInfo> {
+        if let Some(cached) = get_cached_models().or_else(get_cached_models_any) {
+            return cached;
+        }
+        let bus = Arc::clone(&self.bus);
+        trigger_models_warmup_async(move |models| {
+            bus.emit("models_updated", "", json!({ "models": models }));
+        });
+        Vec::new()
     }
 
     pub fn find_session(&self, id_or_key: &str) -> Option<Arc<PiRpcSession>> {
@@ -588,43 +481,3 @@ impl PiSessionManager {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn coalesces_consecutive_text_deltas() {
-        let mk = |seq, kind, idx, d| ServerEvent {
-            seq,
-            event_type: "item_delta".to_owned(),
-            session_key: "k1".to_owned(),
-            timestamp: 1,
-            payload: json!({"itemId": "a1", "contentIndex": idx, "kind": kind, "delta": d}),
-        };
-        let out = coalesce_events(vec![
-            mk(1, "text_delta", 0, "Hel"),
-            mk(2, "text_delta", 0, "lo "),
-            mk(3, "thinking_delta", 1, "hmm"),
-            mk(4, "text_delta", 0, "world"),
-        ]);
-        assert_eq!(out.len(), 3);
-        assert_eq!(out[0].payload["delta"], "Hello ");
-        assert_eq!(out[0].seq, 2);
-        assert_eq!(out[2].payload["delta"], "world");
-    }
-
-    #[test]
-    fn event_bus_long_poll_and_reset() {
-        let bus = Arc::new(EventBus::new());
-        let b2 = Arc::clone(&bus);
-        thread::spawn(move || {
-            thread::sleep(Duration::from_millis(30));
-            b2.emit("item_upsert", "s1", json!({"id": "m1"}));
-        });
-        bus.wait_for_change(0, Duration::from_secs(1), None, None);
-        let (poll, has_data, _) = bus.collect(0, None, None, Vec::new);
-        assert!(has_data);
-        assert_eq!(poll.cursor, 1);
-        assert_eq!(poll.events.len(), 1);
-    }
-}

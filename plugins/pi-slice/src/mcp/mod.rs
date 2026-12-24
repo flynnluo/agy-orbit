@@ -107,7 +107,7 @@ pub(crate) fn resolve_target_session(
 pub(crate) fn build_initial_ui_payload(mgr: &PiSessionManager, focus_key: Option<&str>) -> Value {
     let sessions = mgr.list_active_summaries();
     let historical = mgr.list_historical(40);
-    let models = mgr.list_models(false);
+    let models = mgr.list_models_nonblocking();
     let focus = focus_key
         .map(str::to_owned)
         .or_else(|| sessions.first().map(|s| s.session_key.clone()));

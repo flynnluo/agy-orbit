@@ -1,11 +1,13 @@
 import {
   Button,
+  Skeleton,
   ToastStack,
-  applyDocumentTheme,
-  applyHostContext,
+  bootOrbitApp,
   connectHostTheming,
+  createInitialResultGate,
+  revealOrbitBoot,
 } from "@agy-orbit/ui";
-import { effect } from "@preact/signals";
+import { effect, signal } from "@preact/signals";
 import { render } from "preact";
 import { useEffect } from "preact/hooks";
 import { ComposerDock } from "./components/ComposerDock";
@@ -37,9 +39,16 @@ import {
   resumeHistoricalSession,
   selectActiveSession,
   startPollLoop,
+  triggerManualRefresh,
   usagePopoverOpen,
   viewingHistorical,
 } from "./state";
+
+const dataReady = signal(false);
+const showSkeleton = signal(false);
+const initialResultGate = createInitialResultGate(120);
+let initialPayloadApplied = false;
+let initialSelectPromise: Promise<void> | null = null;
 
 function PiSliceApp() {
   useEffect(() => {
@@ -53,6 +62,11 @@ function PiSliceApp() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void triggerManualRefresh();
+        return;
+      }
       if (e.key !== "Escape") return;
       if (modelPopoverOpen.value) {
         modelPopoverOpen.value = false;
@@ -82,7 +96,23 @@ function PiSliceApp() {
     };
   }, []);
 
-  if (!hostReady.value) return <div class="ps-shell orbit-ambient" />;
+  if (!hostReady.value || (!dataReady.value && !showSkeleton.value)) {
+    return <div class="ps-shell orbit-ambient" />;
+  }
+
+  if (!dataReady.value && showSkeleton.value) {
+    return (
+      <div class="ps-shell orbit-ambient">
+        <SliceTopBar />
+        <div style={{ padding: "16px", display: "flex", flexDirection: "column", gap: "10px" }}>
+          <Skeleton width="42%" height="14px" />
+          <Skeleton width="100%" height="64px" />
+          <Skeleton width="76%" height="14px" />
+        </div>
+        <ToastStack />
+      </div>
+    );
+  }
 
   const detail = currentDetail.value;
   const hist = !detail ? viewingHistorical.value : null;
@@ -160,23 +190,22 @@ function PiSliceApp() {
   );
 }
 
-const hostFallbackTimer = window.setTimeout(() => {
-  if (!hostReady.value) {
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
-    hostReady.value = true;
-  }
-}, 450);
+const skeletonTimer = window.setTimeout(() => {
+  if (!dataReady.value) showSkeleton.value = true;
+}, 1800);
 
 effect(() => {
-  if (hostReady.value) {
-    document.documentElement.setAttribute("data-boot", "ready");
+  if (dataReady.value) window.clearTimeout(skeletonTimer);
+  if (hostReady.value && (dataReady.value || showSkeleton.value)) {
+    revealOrbitBoot();
   }
 });
 
 bridge.ontoolresult = (result) => {
   if (result?.structuredContent && typeof result.structuredContent === "object") {
-    applyInitialPayload(result.structuredContent as Record<string, unknown>);
+    initialPayloadApplied = true;
+    initialSelectPromise = applyInitialPayload(result.structuredContent as Record<string, unknown>);
+    initialResultGate.notify();
   }
 };
 
@@ -186,20 +215,31 @@ const root = document.getElementById("root");
 if (root) render(<PiSliceApp />, root);
 
 void (async () => {
-  try {
-    await bridge.connect();
-    window.clearTimeout(hostFallbackTimer);
-    applyHostContext(bridge.getHostContext());
-    hostReady.value = true;
-  } catch {
-    window.clearTimeout(hostFallbackTimer);
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
-    hostReady.value = true;
+  const ok = await bootOrbitApp(bridge, {
+    fallbackDelayMs: 2_500,
+    onFallback: () => {
+      hostReady.value = true;
+    },
+    onConnected: () => {
+      hostReady.value = true;
+    },
+    onError: () => {
+      dataReady.value = true;
+      hostReady.value = true;
+    },
+  });
+  if (!ok) return;
+  if (!initialPayloadApplied) {
+    await initialResultGate.wait();
   }
-  await refreshLists();
+  if (initialSelectPromise) {
+    await initialSelectPromise;
+  } else if (!initialPayloadApplied) {
+    await refreshLists();
+  }
   if (!currentSessionKey.value && !viewingHistorical.value && activeSessions.value.length > 0) {
     await selectActiveSession(activeSessions.value[0].sessionKey);
   }
+  dataReady.value = true;
   void startPollLoop();
 })();

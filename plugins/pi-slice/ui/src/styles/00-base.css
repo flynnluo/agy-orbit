@@ -1,0 +1,32 @@
+/* Pi Slice layered on @agy-orbit/ui design tokens, glass surfaces, and motion grammar */
+
+:root {
+  --ps-chat-fs: 13px;
+  --ps-chat-h1: 15.5px;
+  --ps-chat-h2: 14px;
+  --ps-chat-code: 12px;
+  --ps-composer-bg: color-mix(in srgb, var(--orbit-bg) 92%, var(--orbit-bg-2));
+  --ps-composer-border: var(--orbit-hairline-strong);
+  --ps-inline-code-fg: color-mix(in srgb, var(--orbit-fg) 90%, var(--orbit-info-fg));
+  --ps-inline-code-bg: color-mix(in srgb, var(--orbit-fg) 6.5%, transparent);
+  --ps-inline-code-border: color-mix(in srgb, var(--orbit-fg) 9%, transparent);
+}
+
+html[data-theme="dark"],
+:root[data-theme="dark"] {
+  --ps-composer-bg: color-mix(in srgb, var(--orbit-bg-2) 86%, var(--orbit-bg-3));
+  --ps-inline-code-fg: color-mix(in srgb, var(--orbit-fg) 90%, var(--orbit-info-fg));
+  --ps-inline-code-bg: color-mix(in srgb, var(--orbit-fg) 9%, transparent);
+  --ps-inline-code-border: color-mix(in srgb, var(--orbit-fg) 12%, transparent);
+}
+
+.ps-shell {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  color: var(--orbit-fg-soft);
+}
+

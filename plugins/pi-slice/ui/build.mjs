@@ -11,7 +11,12 @@ const outHtml = join(__dirname, "../dist/app.html");
 const stats = await buildOrbitApp({
   entry: join(__dirname, "src/main.tsx"),
   htmlTemplate: join(__dirname, "index.html"),
-  extraCssFiles: [join(__dirname, "src/styles/slice.css")],
+  extraCssFiles: [
+    join(__dirname, "src/styles/00-base.css"),
+    join(__dirname, "src/styles/10-header-nav.css"),
+    join(__dirname, "src/styles/20-timeline-md.css"),
+    join(__dirname, "src/styles/30-composer-dialogs.css"),
+  ],
   outHtml,
   version,
   maxBytes: 180 * 1024,
