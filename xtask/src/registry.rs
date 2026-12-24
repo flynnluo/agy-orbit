@@ -49,15 +49,6 @@ pub const PLUGINS: &[PluginSpec] = &[
         extra_copy_dirs: &[],
     },
     PluginSpec {
-        id: "pi-slice",
-        pkg_name: "pi-slice",
-        rel_dir: "plugins/pi-slice",
-        kind: PluginKind::McpApp,
-        has_ui: true,
-        preserve_files: &[],
-        extra_copy_dirs: &[],
-    },
-    PluginSpec {
         id: "colab-slide",
         pkg_name: "colab-slide",
         rel_dir: "plugins/colab-slide",

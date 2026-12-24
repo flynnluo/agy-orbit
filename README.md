@@ -19,7 +19,6 @@ agy-orbit/
 └── plugins/
     ├── agy-nudge/              # v0.0.0 · Rust PreInvocation hook + rules/AGENTS.md
     ├── agent-pulse/            # v0.0.0 · Rust + system libsqlite3 telemetry dashboard + orbit-ui
-    ├── pi-slice/               # v0.0.0 · Pure-Rust Pi RPC bridge + orbit-ui
     └── colab-slide/            # v0.0.0 · Rust single-writer runtime/scheduler/notebook engine + slim Python colab_cli shim + orbit-ui
 ```
 

@@ -566,25 +566,6 @@ fn cmd_bench() -> Result<(), String> {
         );
     }
 
-    // pi-slice
-    let pi_bin = root.join("target/release/pi-slice");
-    if pi_bin.is_file() {
-        let mut c = BenchMcp::spawn(&pi_bin, &[])?;
-        let init_ms = c.call("initialize", serde_json::json!({ "protocolVersion": "2025-06-18" }))?;
-        let mut ping_sum = 0.0;
-        for _ in 0..10 {
-            ping_sum += c.call("ping", serde_json::json!({}))?;
-        }
-        let tools_ms = c.call("tools/list", serde_json::json!({}))?;
-        let res_ms = c.call("resources/read", serde_json::json!({ "uri": "ui://pi-slice/app.html" }))?;
-        let cancel_ms = c.bench_cancel_poll()?;
-        let eof_ms = c.close_timed()?;
-        println!(
-            "pi-slice     init={init_ms:>5.2}ms ping_avg={:>5.2}ms tools={tools_ms:>5.2}ms res={res_ms:>5.2}ms cancel={cancel_ms:>6.2}ms eof={eof_ms:>6.2}ms",
-            ping_sum / 10.0
-        );
-    }
-
     // colab-slide
     let colab_bin = root.join("target/release/colab-slide");
     if colab_bin.is_file() {

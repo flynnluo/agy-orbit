@@ -6,7 +6,6 @@ members = [
   "crates/orbit-mcp",
   "plugins/agy-nudge",
   "plugins/agent-pulse",
-  "plugins/pi-slice",
   "plugins/colab-slide",
 ]
 
