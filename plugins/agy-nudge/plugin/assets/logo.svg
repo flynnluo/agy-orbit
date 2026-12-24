@@ -1,7 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Agy Nudge">
-  <title>Agy Nudge</title>
-  <circle cx="16" cy="32" r="5.5" fill="#F1BE58"/>
-  <path fill="#4D9ABF" d="M 17 14 H 26.5 L 38.5 32 L 26.5 50 H 17 L 29 32 Z"/>
-  <path fill="#3BA98C" d="M 32.5 14 H 42 L 54 32 L 42 50 H 32.5 L 44.5 32 Z"/>
-</svg>

@@ -1,7 +1,0 @@
-[package]
-name = "orbit-agy"
-version = "0.0.0"
-edition.workspace = true
-description = "Zero-dependency shared Antigravity primitives (paths, transcript resolution, time, atomic FS)"
-
-[dependencies]
