@@ -1,0 +1,315 @@
+/* Canonical native AGY design tokens & compositor motion grammar.
+ * Single non-coupled source of truth synced into each UI plugin as:
+ *   <plugin>/ui/src/styles/00-tokens.css
+ * Verified verbatim by `./orbit check` and updated via `./orbit sync-spec`.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* 100% host-mapped base palette (native AGY light fallbacks) */
+  --agy-bg: var(--color-background-primary, #ffffff);
+  --agy-bg-2: var(--color-background-secondary, #f6f7f9);
+  --agy-bg-3: var(--color-background-tertiary, #eceef2);
+  --agy-fg: var(--color-text-primary, #18181b);
+  --agy-fg-2: var(--color-text-secondary, #4b5563);
+  --agy-fg-3: var(--color-text-tertiary, #6b7280);
+  --agy-fg-inverse: var(--color-text-inverse, #ffffff);
+  --agy-ring: var(--color-ring-primary, #2563eb);
+
+  /* Interactive accent strictly follows native AGY host ring */
+  --agy-accent: var(--agy-ring);
+  --agy-accent-hover: color-mix(in srgb, var(--agy-accent) 88%, #000000);
+  --agy-accent-fg: var(--agy-fg-inverse);
+  --agy-accent-soft: color-mix(in srgb, var(--agy-accent) 11%, transparent);
+
+  /* Semantic tones mapped to host variables */
+  --agy-info-fg: var(--color-text-info, #2563eb);
+  --agy-info-bg: var(--color-background-info, rgba(37, 99, 235, 0.09));
+  --agy-ok-fg: var(--color-text-success, #16a34a);
+  --agy-ok-bg: var(--color-background-success, rgba(22, 163, 74, 0.1));
+  --agy-warn-fg: var(--color-text-warning, #b45309);
+  --agy-warn-bg: var(--color-background-warning, rgba(217, 119, 6, 0.11));
+  --agy-err-fg: var(--color-text-danger, #dc2626);
+  --agy-err-bg: var(--color-background-danger, rgba(220, 38, 38, 0.09));
+
+  /* Neutral flat surface ramps & crisp hairlines */
+  --agy-subtle: color-mix(in srgb, var(--agy-fg) 3%, transparent);
+  --agy-muted: color-mix(in srgb, var(--agy-fg) 5.5%, transparent);
+  --agy-hover: color-mix(in srgb, var(--agy-fg) 8%, transparent);
+  --agy-active: color-mix(in srgb, var(--agy-fg) 11%, transparent);
+  --agy-card: var(--agy-bg-2);
+  --agy-border: var(--color-border-secondary, color-mix(in srgb, var(--agy-fg) 10%, transparent));
+  --agy-border-strong: var(--color-border-primary, color-mix(in srgb, var(--agy-fg) 18%, transparent));
+  --agy-scrim: rgba(15, 23, 42, 0.28);
+  --agy-scroll-thumb: color-mix(in srgb, var(--agy-fg) 16%, transparent);
+  --agy-scroll-thumb-hover: color-mix(in srgb, var(--agy-fg) 30%, transparent);
+
+  /* Typography */
+  --agy-font: var(
+    --font-sans,
+    -apple-system,
+    BlinkMacSystemFont,
+    "SF Pro Text",
+    "Segoe UI",
+    "PingFang SC",
+    "Hiragino Sans GB",
+    "Microsoft YaHei",
+    Roboto,
+    sans-serif
+  );
+  --agy-mono: var(
+    --font-mono,
+    ui-monospace,
+    SFMono-Regular,
+    "SF Mono",
+    Menlo,
+    Monaco,
+    "Cascadia Mono",
+    Consolas,
+    monospace
+  );
+
+  /* Compact native sidebar scale */
+  --agy-fs-2xs: 10.5px;
+  --agy-fs-xs: 11px;
+  --agy-fs-sm: 11.5px;
+  --agy-fs-base: 12px;
+  --agy-fs-body: 13px;
+  --agy-fs-lg: 14px;
+  --agy-fs-h1: 15px;
+
+  /* 3-tier weight scale */
+  --agy-fw-regular: 400;
+  --agy-fw-medium: 500;
+  --agy-fw-semibold: 600;
+
+  /* Radii */
+  --agy-r-card: 10px;
+  --agy-r-md: 7px;
+  --agy-r-sm: 5px;
+  --agy-r-pill: 999px;
+
+  /* Restrained native elevation */
+  --agy-shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.05);
+  --agy-shadow-popover: 0 4px 16px rgba(15, 23, 42, 0.1), 0 1px 3px rgba(15, 23, 42, 0.06);
+  --agy-shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.08);
+
+  /* 4-tier compositor-only motion grammar */
+  --agy-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+  --agy-ease-decel: cubic-bezier(0.16, 1, 0.3, 1);
+  --agy-ease-accel: cubic-bezier(0.4, 0, 1, 1);
+  --agy-dur-micro: 90ms;
+  --agy-dur-fast: 140ms;
+  --agy-dur-base: 200ms;
+  --agy-dur-exit: 110ms;
+
+  /* Code syntax tokens (light) */
+  --tok-kw: #7c3aed;
+  --tok-str: #0f766e;
+  --tok-com: #6b7280;
+  --tok-num: #b45309;
+  --tok-fn: #1d4ed8;
+  --tok-flag: #0369a1;
+  --tok-cmd: #111827;
+}
+
+html[data-theme="light"],
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  html:not([data-theme]) {
+    color-scheme: dark;
+
+    --agy-bg: var(--color-background-primary, #0f1012);
+    --agy-bg-2: var(--color-background-secondary, #17181c);
+    --agy-bg-3: var(--color-background-tertiary, #1f2127);
+    --agy-fg: var(--color-text-primary, #eceef2);
+    --agy-fg-2: var(--color-text-secondary, #a1a7b3);
+    --agy-fg-3: var(--color-text-tertiary, #7f8694);
+    --agy-fg-inverse: var(--color-text-inverse, #0f1012);
+    --agy-ring: var(--color-ring-primary, #60a5fa);
+
+    --agy-accent-hover: color-mix(in srgb, var(--agy-accent) 88%, #ffffff);
+    --agy-accent-fg: #0b0d12;
+    --agy-accent-soft: color-mix(in srgb, var(--agy-accent) 16%, transparent);
+
+    --agy-info-fg: var(--color-text-info, #60a5fa);
+    --agy-info-bg: var(--color-background-info, rgba(96, 165, 250, 0.14));
+    --agy-ok-fg: var(--color-text-success, #4ade80);
+    --agy-ok-bg: var(--color-background-success, rgba(74, 222, 128, 0.12));
+    --agy-warn-fg: var(--color-text-warning, #eab33d);
+    --agy-warn-bg: var(--color-background-warning, rgba(234, 179, 61, 0.13));
+    --agy-err-fg: var(--color-text-danger, #f27474);
+    --agy-err-bg: var(--color-background-danger, rgba(242, 116, 116, 0.14));
+
+    --agy-border: var(--color-border-secondary, color-mix(in srgb, var(--agy-fg) 10%, transparent));
+    --agy-border-strong: var(--color-border-primary, color-mix(in srgb, var(--agy-fg) 18%, transparent));
+    --agy-scrim: rgba(0, 0, 0, 0.36);
+    --agy-scroll-thumb: color-mix(in srgb, var(--agy-fg) 18%, transparent);
+    --agy-scroll-thumb-hover: color-mix(in srgb, var(--agy-fg) 34%, transparent);
+
+    --agy-shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.28);
+    --agy-shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.3);
+    --agy-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.36);
+
+    --tok-kw: #c4b5fd;
+    --tok-str: #6ee7b7;
+    --tok-com: #8b92a1;
+    --tok-num: #fbbf24;
+    --tok-fn: #93c5fd;
+    --tok-flag: #7dd3fc;
+    --tok-cmd: #e4e7ec;
+  }
+}
+
+html[data-theme="dark"],
+:root[data-theme="dark"] {
+  color-scheme: dark;
+
+  --agy-bg: var(--color-background-primary, #0f1012);
+  --agy-bg-2: var(--color-background-secondary, #17181c);
+  --agy-bg-3: var(--color-background-tertiary, #1f2127);
+  --agy-fg: var(--color-text-primary, #eceef2);
+  --agy-fg-2: var(--color-text-secondary, #a1a7b3);
+  --agy-fg-3: var(--color-text-tertiary, #7f8694);
+  --agy-fg-inverse: var(--color-text-inverse, #0f1012);
+  --agy-ring: var(--color-ring-primary, #60a5fa);
+
+  --agy-accent-hover: color-mix(in srgb, var(--agy-accent) 88%, #ffffff);
+  --agy-accent-fg: #0b0d12;
+  --agy-accent-soft: color-mix(in srgb, var(--agy-accent) 16%, transparent);
+
+  --agy-info-fg: var(--color-text-info, #60a5fa);
+  --agy-info-bg: var(--color-background-info, rgba(96, 165, 250, 0.14));
+  --agy-ok-fg: var(--color-text-success, #4ade80);
+  --agy-ok-bg: var(--color-background-success, rgba(74, 222, 128, 0.12));
+  --agy-warn-fg: var(--color-text-warning, #eab33d);
+  --agy-warn-bg: var(--color-background-warning, rgba(234, 179, 61, 0.13));
+  --agy-err-fg: var(--color-text-danger, #f27474);
+  --agy-err-bg: var(--color-background-danger, rgba(242, 116, 116, 0.14));
+
+  --agy-border: var(--color-border-secondary, color-mix(in srgb, var(--agy-fg) 10%, transparent));
+  --agy-border-strong: var(--color-border-primary, color-mix(in srgb, var(--agy-fg) 18%, transparent));
+  --agy-scrim: rgba(0, 0, 0, 0.36);
+  --agy-scroll-thumb: color-mix(in srgb, var(--agy-fg) 18%, transparent);
+  --agy-scroll-thumb-hover: color-mix(in srgb, var(--agy-fg) 34%, transparent);
+
+  --agy-shadow-soft: 0 1px 3px rgba(0, 0, 0, 0.28);
+  --agy-shadow-popover: 0 6px 20px rgba(0, 0, 0, 0.42), 0 1px 4px rgba(0, 0, 0, 0.3);
+  --agy-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.36);
+
+  --tok-kw: #c4b5fd;
+  --tok-str: #6ee7b7;
+  --tok-com: #8b92a1;
+  --tok-num: #fbbf24;
+  --tok-fn: #93c5fd;
+  --tok-flag: #7dd3fc;
+  --tok-cmd: #e4e7ec;
+}
+
+/* Zero-flash boot reveal */
+html[data-boot="pending"] #root {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-boot="ready"] #root {
+  opacity: 1;
+}
+
+/* Shared compositor-only keyframes */
+@keyframes agy-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes agy-toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes agy-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes agy-live-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.45;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes agy-slide-in-right {
+  from {
+    opacity: 0.94;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes agy-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes agy-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes agy-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

@@ -1,0 +1,451 @@
+/* Native AGY flat base surfaces & component primitives (zero glow, zero heavy blur) */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--agy-scroll-thumb) transparent;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--agy-bg);
+  color: var(--agy-fg);
+  font-family: var(--agy-font);
+  font-size: var(--agy-fs-body);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code,
+pre {
+  font-family: var(--agy-mono);
+}
+
+.orbit-card {
+  background: var(--agy-card);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-r-card);
+}
+
+.orbit-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.orbit-row-between {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.orbit-grow {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.orbit-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  border: 1px solid transparent;
+  border-radius: var(--agy-r-md);
+  font-size: var(--agy-fs-base);
+  font-weight: var(--agy-fw-medium);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+  color: var(--agy-fg);
+  padding: 6px 10px;
+  transition:
+    background var(--agy-dur-fast) var(--agy-ease-standard),
+    border-color var(--agy-dur-fast) var(--agy-ease-standard),
+    color var(--agy-dur-fast) var(--agy-ease-standard),
+    transform var(--agy-dur-micro) var(--agy-ease-standard),
+    opacity var(--agy-dur-fast) var(--agy-ease-standard);
+}
+
+.orbit-btn--sm {
+  font-size: var(--agy-fs-xs);
+  padding: 4px 8px;
+  border-radius: var(--agy-r-sm);
+}
+
+.orbit-btn--icon {
+  padding: 5px;
+  width: 26px;
+  height: 26px;
+}
+
+.orbit-btn:active:not(:disabled) {
+  transform: scale(0.985);
+}
+
+.orbit-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.orbit-btn:focus-visible,
+.orbit-tab:focus-visible,
+.orbit-select-trigger:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--agy-ring) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.orbit-btn--ghost:hover:not(:disabled) {
+  background: var(--agy-hover);
+}
+
+.orbit-btn--subtle {
+  background: var(--agy-muted);
+  border-color: var(--agy-border);
+}
+
+.orbit-btn--subtle:hover:not(:disabled) {
+  background: var(--agy-hover);
+  border-color: var(--agy-border-strong);
+}
+
+.orbit-btn--primary {
+  background: var(--agy-accent);
+  color: var(--agy-accent-fg);
+}
+
+.orbit-btn--primary:hover:not(:disabled) {
+  background: var(--agy-accent-hover);
+}
+
+.orbit-btn-done {
+  color: var(--agy-ok-fg) !important;
+  border-color: color-mix(in srgb, var(--agy-ok-fg) 42%, transparent) !important;
+  background: var(--agy-ok-bg) !important;
+}
+
+.orbit-spin-smooth {
+  animation: agy-spin 0.56s linear infinite;
+}
+
+.orbit-check-pop {
+  animation: agy-check-pop 160ms var(--agy-ease-decel) both;
+}
+
+.orbit-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 2px 7px;
+  border-radius: var(--agy-r-pill);
+  font-size: var(--agy-fs-2xs);
+  font-weight: var(--agy-fw-medium);
+  line-height: 1.25;
+  background: var(--agy-muted);
+  color: var(--agy-fg-2);
+  border: 1px solid var(--agy-border);
+}
+
+.orbit-badge--accent {
+  background: var(--agy-accent-soft);
+  color: var(--agy-accent);
+  border-color: color-mix(in srgb, var(--agy-accent) 26%, transparent);
+}
+
+.orbit-badge--ok {
+  background: var(--agy-ok-bg);
+  color: var(--agy-ok-fg);
+  border-color: color-mix(in srgb, var(--agy-ok-fg) 28%, transparent);
+}
+
+.orbit-badge--warn {
+  background: var(--agy-warn-bg);
+  color: var(--agy-warn-fg);
+  border-color: color-mix(in srgb, var(--agy-warn-fg) 28%, transparent);
+}
+
+.orbit-badge--err {
+  background: var(--agy-err-bg);
+  color: var(--agy-err-fg);
+  border-color: color-mix(in srgb, var(--agy-err-fg) 28%, transparent);
+}
+
+.orbit-pulse-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.orbit-pulse-dot--live {
+  animation: agy-live-pulse 1.8s var(--agy-ease-standard) infinite;
+}
+
+.orbit-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 40px;
+  padding: 6px 12px;
+  background: var(--agy-bg);
+  border-bottom: 1px solid var(--agy-border);
+}
+
+.orbit-topbar-title {
+  font-size: var(--agy-fs-body);
+  font-weight: var(--agy-fw-semibold);
+  color: var(--agy-fg);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.orbit-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  background: var(--agy-muted);
+  border: 1px solid var(--agy-border);
+  border-radius: var(--agy-r-md);
+}
+
+.orbit-tabs-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: calc(var(--agy-r-md) - 2px);
+  background: var(--agy-bg);
+  border: 1px solid var(--agy-border);
+  box-shadow: var(--agy-shadow-thumb);
+  transition:
+    transform var(--agy-dur-base) var(--agy-ease-decel),
+    width var(--agy-dur-base) var(--agy-ease-decel),
+    opacity var(--agy-dur-fast) var(--agy-ease-standard);
+  pointer-events: none;
+  will-change: transform, width;
+}
+
+.orbit-tab {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  padding: 4px 9px;
+  border-radius: calc(var(--agy-r-md) - 2px);
+  font-size: var(--agy-fs-xs);
+  font-weight: var(--agy-fw-medium);
+  color: var(--agy-fg-2);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--agy-dur-fast) var(--agy-ease-standard);
+}
+
+.orbit-tab:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.orbit-tab[aria-selected="true"],
+.orbit-tab:hover:not([aria-selected="true"]):not(:disabled) {
+  color: var(--agy-fg);
+}
+
+.orbit-popover-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.orbit-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 210px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 10px;
+  border-radius: var(--agy-r-card);
+  background: var(--agy-bg-2);
+  border: 1px solid var(--agy-border-strong);
+  box-shadow: var(--agy-shadow-popover);
+  z-index: 90;
+  transform-origin: top left;
+  animation: agy-pop-in var(--agy-dur-fast) var(--agy-ease-decel) both;
+}
+
+.orbit-popover--closing {
+  opacity: 0;
+  transform: translateY(-2px) scale(0.985);
+  transition:
+    opacity var(--agy-dur-exit) var(--agy-ease-accel),
+    transform var(--agy-dur-exit) var(--agy-ease-accel);
+  pointer-events: none;
+}
+
+.orbit-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 112px;
+  padding: 5px 9px;
+  border-radius: var(--agy-r-md);
+  border: 1px solid var(--agy-border-strong);
+  background: var(--agy-subtle);
+  color: var(--agy-fg);
+  font-size: var(--agy-fs-base);
+  font-weight: var(--agy-fw-medium);
+  cursor: pointer;
+  transition:
+    background var(--agy-dur-fast) var(--agy-ease-standard),
+    border-color var(--agy-dur-fast) var(--agy-ease-standard);
+}
+
+.orbit-select-trigger:hover {
+  background: var(--agy-hover);
+}
+
+.orbit-select-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  min-width: 148px;
+}
+
+.orbit-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 6px 8px;
+  border-radius: var(--agy-r-sm);
+  font-size: var(--agy-fs-base);
+  color: var(--agy-fg);
+  cursor: pointer;
+  transition: background var(--agy-dur-micro) var(--agy-ease-standard);
+}
+
+.orbit-select-option:hover {
+  background: var(--agy-hover);
+}
+
+.orbit-select-option[aria-selected="true"] {
+  background: var(--agy-accent-soft);
+  color: var(--agy-accent);
+  font-weight: var(--agy-fw-medium);
+}
+
+.orbit-toast-stack {
+  position: fixed;
+  right: 12px;
+  bottom: 12px;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-width: min(320px, calc(100vw - 24px));
+  pointer-events: none;
+}
+
+.orbit-toast {
+  pointer-events: auto;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: var(--agy-r-md);
+  background: var(--agy-bg-2);
+  border: 1px solid var(--agy-border-strong);
+  box-shadow: var(--agy-shadow-popover);
+  font-size: var(--agy-fs-base);
+  color: var(--agy-fg);
+  animation: agy-toast-in var(--agy-dur-base) var(--agy-ease-decel) both;
+}
+
+.orbit-toast--closing {
+  opacity: 0;
+  transform: translateY(4px) scale(0.98);
+  transition:
+    opacity var(--agy-dur-exit) var(--agy-ease-accel),
+    transform var(--agy-dur-exit) var(--agy-ease-accel);
+}
+
+.orbit-toast-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--agy-accent);
+}
+.orbit-toast--ok .orbit-toast-dot {
+  background: var(--agy-ok-fg);
+}
+.orbit-toast--warn .orbit-toast-dot {
+  background: var(--agy-warn-fg);
+}
+.orbit-toast--err .orbit-toast-dot {
+  background: var(--agy-err-fg);
+}
+
+.orbit-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--agy-r-sm);
+  background: var(--agy-muted);
+}
+
+.orbit-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--agy-fg) 8%, transparent) 50%,
+    transparent 100%
+  );
+  animation: agy-shimmer 1.35s linear infinite;
+}
+
+.orbit-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 28px 16px;
+  text-align: center;
+  color: var(--agy-fg-3);
+  font-size: var(--agy-fs-base);
+}

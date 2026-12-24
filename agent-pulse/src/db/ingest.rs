@@ -1,0 +1,339 @@
+//! Transactional usage event ingestion and pricing recalculation.
+
+use super::*;
+use crate::kinetics::evaluate_turn_timing;
+use crate::types::NormalizedUsageRecord;
+use std::collections::BTreeSet;
+
+impl PulseDatabase {
+    pub fn ingest_records_and_cursors(
+        &mut self,
+        records: &mut [NormalizedUsageRecord],
+        cursors: &[SyncCursor],
+        last_sync_ms: Option<i64>,
+    ) -> Result<(usize, usize), SqliteError> {
+        if records.is_empty() && cursors.is_empty() && last_sync_ms.is_none() {
+            return Ok((0, 0));
+        }
+        records.sort_by_key(|r| r.ts_ms);
+
+        // Pre-resolve models and kinetics before preparing reusable statements with disjoint borrows.
+        for rec in records.iter() {
+            let (mid, _) = self.get_or_create_model(&rec.raw_model)?;
+            let _ = self.load_kinetic(rec.agent_id, mid);
+        }
+
+        let mut inserted = 0usize;
+        let mut updated = 0usize;
+        let mut dirty_kinetics: BTreeSet<(i64, i64)> = BTreeSet::new();
+
+        const PREV_SQL: &str =
+            "SELECT model_id, is_subagent, fresh_in, cache_hit, cache_write, out_visible, out_thought, cost_micro_usd \
+             FROM usage_events WHERE event_uid = ?";
+        const UPSERT_SQL: &str =
+            "INSERT INTO usage_events (
+               event_uid, ts_ms, agent_id, session_id, provider_tag, model_id,
+               is_subagent, subagent_type, fresh_in, cache_hit, cache_write, out_visible, out_thought,
+               cost_micro_usd, explicit_cost, duration_ms, ttft_ms, tps_x10, timing_tier
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(event_uid) DO UPDATE SET
+               ts_ms = excluded.ts_ms, agent_id = excluded.agent_id, session_id = excluded.session_id,
+               provider_tag = excluded.provider_tag, model_id = excluded.model_id,
+               is_subagent = excluded.is_subagent, subagent_type = excluded.subagent_type,
+               fresh_in = excluded.fresh_in, cache_hit = excluded.cache_hit, cache_write = excluded.cache_write,
+               out_visible = excluded.out_visible, out_thought = excluded.out_thought,
+               cost_micro_usd = excluded.cost_micro_usd, explicit_cost = excluded.explicit_cost,
+               duration_ms = excluded.duration_ms, ttft_ms = excluded.ttft_ms,
+               tps_x10 = excluded.tps_x10, timing_tier = excluded.timing_tier";
+        const KINETIC_SQL: &str =
+            "INSERT INTO model_kinetic_state (agent_id, model_id, sample_count, theta_json, cov_json, updated_ms)
+             VALUES (?, ?, ?, ?, ?, ?)
+             ON CONFLICT(agent_id, model_id) DO UPDATE SET
+               sample_count = excluded.sample_count, theta_json = excluded.theta_json,
+               cov_json = excluded.cov_json, updated_ms = excluded.updated_ms";
+        const CURSOR_SQL: &str =
+            "INSERT INTO sync_cursors (
+               source_path, agent_id, inode, byte_offset, last_rowid,
+               file_size, mtime_ms, wal_size, wal_mtime_ms,
+               aux_offset, aux_inode, aux_size, updated_ms
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(source_path) DO UPDATE SET
+               agent_id = excluded.agent_id, inode = excluded.inode,
+               byte_offset = excluded.byte_offset, last_rowid = excluded.last_rowid,
+               file_size = excluded.file_size, mtime_ms = excluded.mtime_ms,
+               wal_size = excluded.wal_size, wal_mtime_ms = excluded.wal_mtime_ms,
+               aux_offset = excluded.aux_offset, aux_inode = excluded.aux_inode,
+               aux_size = excluded.aux_size, updated_ms = excluded.updated_ms";
+        const META_SQL: &str =
+            "INSERT INTO sync_meta (key, value, updated_ms) VALUES (?, ?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_ms = excluded.updated_ms";
+        const REV_SQL: &str =
+            "INSERT INTO sync_meta (key, value, updated_ms) VALUES ('data_rev', '1', ?)
+             ON CONFLICT(key) DO UPDATE SET
+               value = CAST(CAST(sync_meta.value AS INTEGER) + 1 AS TEXT),
+               updated_ms = excluded.updated_ms";
+
+        let conn = &self.conn;
+        let pricing = &self.pricing;
+        let model_cache = &self.model_cache;
+        let kinetic_cache = &mut self.kinetic_cache;
+
+        let mut prev_stmt = conn.prepare(PREV_SQL)?;
+        let mut upsert_stmt = conn.prepare(UPSERT_SQL)?;
+        let mut kinetic_stmt = conn.prepare(KINETIC_SQL)?;
+        let mut cursor_stmt = conn.prepare(CURSOR_SQL)?;
+        let mut meta_stmt = conn.prepare(META_SQL)?;
+        let mut rev_stmt = conn.prepare(REV_SQL)?;
+
+        let num_chunks = if records.is_empty() { 0 } else { records.len().div_ceil(300) };
+        let tx_count = num_chunks.max(1);
+
+        for tx_idx in 0..tx_count {
+            let chunk: &[NormalizedUsageRecord] = if records.is_empty() {
+                &[]
+            } else {
+                let start = tx_idx * 300;
+                let end = (start + 300).min(records.len());
+                &records[start..end]
+            };
+            let is_final = tx_idx + 1 == tx_count;
+
+            conn.exec("BEGIN IMMEDIATE")?;
+            let res: Result<(), SqliteError> = (|| {
+                for rec in chunk {
+                    let Some((model_id, price)) = model_cache.get(&rec.raw_model) else {
+                        continue;
+                    };
+                    let model_id = *model_id;
+                    let fi = rec.fresh_in.max(0);
+                    let ch = rec.cache_hit.max(0);
+                    let cw = rec.cache_write.max(0);
+                    let ov = rec.out_visible.max(0);
+                    let ot = rec.out_thought.max(0);
+                    let is_sub = i64::from(rec.is_subagent);
+                    let cost = pricing.compute_cost_micro_usd(
+                        price,
+                        fi,
+                        ch,
+                        cw,
+                        ov,
+                        ot,
+                        rec.explicit_cost_micro_usd,
+                    );
+
+                    let prev = prev_stmt.query_row_opt(&[SqlVal::Text(rec.event_uid.clone())], |r| {
+                        (
+                            r.column_i64(0),
+                            r.column_i64(1),
+                            r.column_i64(2),
+                            r.column_i64(3),
+                            r.column_i64(4),
+                            r.column_i64(5),
+                            r.column_i64(6),
+                            r.column_i64(7),
+                        )
+                    })?;
+
+                    if let Some(p) = prev {
+                        if p == (model_id, is_sub, fi, ch, cw, ov, ot, cost) {
+                            continue;
+                        }
+                    }
+
+                    let mut k_state = kinetic_cache
+                        .get(&(rec.agent_id, model_id))
+                        .cloned()
+                        .unwrap_or_default();
+                    let (timing, upd_state) =
+                        evaluate_turn_timing(&rec.timing, fi, ch + cw, ov + ot, &mut k_state);
+                    if upd_state {
+                        kinetic_cache.insert((rec.agent_id, model_id), k_state);
+                        dirty_kinetics.insert((rec.agent_id, model_id));
+                    }
+
+                    upsert_stmt.bind_all(&[
+                        SqlVal::Text(rec.event_uid.clone()),
+                        SqlVal::Int(rec.ts_ms),
+                        SqlVal::Int(rec.agent_id),
+                        SqlVal::Text(rec.session_id.clone()),
+                        SqlVal::Text(rec.provider_tag.clone()),
+                        SqlVal::Int(model_id),
+                        SqlVal::Int(is_sub),
+                        SqlVal::Text(rec.subagent_type.clone()),
+                        SqlVal::Int(fi),
+                        SqlVal::Int(ch),
+                        SqlVal::Int(cw),
+                        SqlVal::Int(ov),
+                        SqlVal::Int(ot),
+                        SqlVal::Int(cost),
+                        rec.explicit_cost_micro_usd.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                        timing.duration_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                        timing.ttft_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                        timing.tps_x10.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                        SqlVal::Int(i64::from(timing.timing_tier)),
+                    ])?;
+                    let _ = upsert_stmt.step()?;
+
+                    if prev.is_some() {
+                        updated += 1;
+                    } else {
+                        inserted += 1;
+                    }
+                }
+
+                let ts = now_ms();
+                for (aid, mid) in std::mem::take(&mut dirty_kinetics) {
+                    if let Some(st) = kinetic_cache.get(&(aid, mid)) {
+                        let tj = serde_json::to_string(&st.theta).unwrap_or_else(|_| "[]".to_owned());
+                        let cj = serde_json::to_string(&st.cov).unwrap_or_else(|_| "[]".to_owned());
+                        kinetic_stmt.bind_all(&[
+                            SqlVal::Int(aid),
+                            SqlVal::Int(mid),
+                            SqlVal::Int(st.sample_count),
+                            SqlVal::Text(tj),
+                            SqlVal::Text(cj),
+                            SqlVal::Int(ts),
+                        ])?;
+                        let _ = kinetic_stmt.step()?;
+                    }
+                }
+
+                if is_final {
+                    for c in cursors {
+                        cursor_stmt.bind_all(&[
+                            SqlVal::Text(c.source_path.clone()),
+                            SqlVal::Int(c.agent_id),
+                            SqlVal::Text(c.inode.clone()),
+                            SqlVal::Int(c.byte_offset as i64),
+                            SqlVal::Int(c.last_rowid),
+                            SqlVal::Int(c.file_size as i64),
+                            SqlVal::Int(c.mtime_ms),
+                            SqlVal::Int(c.wal_size as i64),
+                            SqlVal::Int(c.wal_mtime_ms),
+                            SqlVal::Int(c.aux_offset as i64),
+                            SqlVal::Text(c.aux_inode.clone()),
+                            SqlVal::Int(c.aux_size as i64),
+                            SqlVal::Int(if c.updated_ms > 0 { c.updated_ms } else { ts }),
+                        ])?;
+                        let _ = cursor_stmt.step()?;
+                    }
+                    if inserted > 0 || updated > 0 {
+                        rev_stmt.bind_all(&[SqlVal::Int(ts)])?;
+                        let _ = rev_stmt.step()?;
+                    }
+                    if let Some(sync_ms) = last_sync_ms {
+                        meta_stmt.bind_all(&[
+                            SqlVal::Text("last_sync_ms".to_owned()),
+                            SqlVal::Text(sync_ms.to_string()),
+                            SqlVal::Int(sync_ms),
+                        ])?;
+                        let _ = meta_stmt.step()?;
+                    }
+                }
+                Ok(())
+            })();
+            if res.is_ok() {
+                conn.exec("COMMIT")?;
+            } else {
+                let _ = conn.exec("ROLLBACK");
+                return Err(res.unwrap_err());
+            }
+        }
+
+        drop(prev_stmt);
+        drop(upsert_stmt);
+        drop(kinetic_stmt);
+        drop(cursor_stmt);
+        drop(meta_stmt);
+        drop(rev_stmt);
+
+        if inserted > 0 || updated > 0 {
+            self.invalidate_read_caches();
+        }
+        Ok((inserted, updated))
+    }
+
+    pub fn reload_pricing(&mut self, next: PricingEngine) -> Result<bool, SqliteError> {
+        self.pricing = next;
+        self.model_cache.clear();
+        self.invalidate_read_caches();
+        self.ensure_pricing_version()
+    }
+
+    pub fn ensure_pricing_version(&mut self) -> Result<bool, SqliteError> {
+        if self.get_meta("pricing_version").as_deref() == Some(self.pricing.version.as_str()) {
+            return Ok(false);
+        }
+        self.reprice_all()?;
+        self.invalidate_read_caches();
+        Ok(true)
+    }
+
+    fn reprice_all(&mut self) -> Result<(), SqliteError> {
+        self.model_cache.clear();
+        let models = self
+            .conn
+            .prepare("SELECT model_id, raw_name FROM dim_models")?
+            .query_map(&[], |r| (r.column_i64(0), r.column_string(1)))?;
+        let mut price_by_id: HashMap<i64, ResolvedModelPrice> = HashMap::new();
+
+        self.conn.exec("BEGIN IMMEDIATE")?;
+        let res: Result<(), SqliteError> = (|| {
+            for (mid, raw_name) in models {
+                let p = self.pricing.resolve(&raw_name);
+                self.conn.execute(
+                    "UPDATE dim_models SET canonical_name = ?, is_priced = ? WHERE model_id = ?",
+                    &[
+                        SqlVal::Text(p.canonical_name.clone()),
+                        SqlVal::Int(i64::from(p.is_priced)),
+                        SqlVal::Int(mid),
+                    ],
+                )?;
+                price_by_id.insert(mid, p);
+            }
+
+            let events = self
+                .conn
+                .prepare(
+                    "SELECT event_uid, model_id, fresh_in, cache_hit, cache_write, out_visible, out_thought, explicit_cost \
+                     FROM usage_events",
+                )?
+                .query_map(&[], |r| {
+                    (
+                        r.column_string(0),
+                        r.column_i64(1),
+                        r.column_i64(2),
+                        r.column_i64(3),
+                        r.column_i64(4),
+                        r.column_i64(5),
+                        r.column_i64(6),
+                        r.column_opt_i64(7),
+                    )
+                })?;
+
+            for (uid, mid, fi, ch, cw, ov, ot, exp) in events {
+                if let Some(p) = price_by_id.get(&mid) {
+                    let cost = self.pricing.compute_cost_micro_usd(p, fi, ch, cw, ov, ot, exp);
+                    self.conn.execute(
+                        "UPDATE usage_events SET cost_micro_usd = ? WHERE event_uid = ?",
+                        &[SqlVal::Int(cost), SqlVal::Text(uid)],
+                    )?;
+                }
+            }
+            self.conn.exec(
+                "DELETE FROM dim_models WHERE NOT EXISTS (SELECT 1 FROM usage_events e WHERE e.model_id = dim_models.model_id)",
+            )?;
+            let ts = now_ms();
+            self.set_meta("pricing_version", &self.pricing.version, ts)?;
+            self.bump_data_rev()?;
+            Ok(())
+        })();
+        if res.is_ok() {
+            self.conn.exec("COMMIT")
+        } else {
+            let _ = self.conn.exec("ROLLBACK");
+            res
+        }
+    }
+
+}
