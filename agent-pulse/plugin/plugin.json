@@ -1,7 +1,7 @@
 {
   "name": "agent-pulse",
   "displayName": "Agent Pulse",
-  "version": "0.0.0",
+  "version": "0.8.0",
   "description": "Lightweight, non-intrusive local usage, cost, and estimated TTFT/TPS monitor across Antigravity, Pi, Codex, and OpenCode.",
   "logo": "assets/logo.svg",
   "author": {

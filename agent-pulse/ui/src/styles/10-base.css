@@ -49,13 +49,6 @@ pre {
   gap: 6px;
 }
 
-.orbit-row-between {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
 .orbit-grow {
   flex: 1 1 auto;
   min-width: 0;
@@ -125,15 +118,6 @@ pre {
 .orbit-btn--subtle:hover:not(:disabled) {
   background: var(--agy-hover);
   border-color: var(--agy-border-strong);
-}
-
-.orbit-btn--primary {
-  background: var(--agy-accent);
-  color: var(--agy-accent-fg);
-}
-
-.orbit-btn--primary:hover:not(:disabled) {
-  background: var(--agy-accent-hover);
 }
 
 .orbit-btn-done {
@@ -299,12 +283,19 @@ pre {
   animation: agy-pop-in var(--agy-dur-fast) var(--agy-ease-decel) both;
 }
 
+@keyframes agy-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.985);
+  }
+}
+
 .orbit-popover--closing {
-  opacity: 0;
-  transform: translateY(-2px) scale(0.985);
-  transition:
-    opacity var(--agy-dur-exit) var(--agy-ease-accel),
-    transform var(--agy-dur-exit) var(--agy-ease-accel);
+  animation: agy-pop-out var(--agy-dur-exit) var(--agy-ease-accel) forwards;
   pointer-events: none;
 }
 

@@ -204,7 +204,7 @@ impl SyncEngine {
             db.ingest_records_and_cursors(
                 &mut batch.records,
                 &batch.dirty_cursors,
-                (!batch.cancelled).then_some(end_ms),
+                (!batch.cancelled && !batch.budget_exhausted).then_some(end_ms),
             )?
         };
         if inserted > 0 || updated > 0 {
@@ -264,7 +264,7 @@ impl SyncEngine {
         let (inserted, updated) = db.ingest_records_and_cursors(
             &mut batch.records,
             &batch.dirty_cursors,
-            (!batch.cancelled).then_some(end_ms),
+            (!batch.cancelled && !batch.budget_exhausted).then_some(end_ms),
         )?;
         if inserted > 0 || updated > 0 {
             self.clear_probe_cache();

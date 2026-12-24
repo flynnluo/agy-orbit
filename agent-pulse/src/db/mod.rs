@@ -60,21 +60,21 @@ fn ensure_covering_index(conn: &Connection) -> Result<(), SqliteError> {
     let mut st = conn.prepare("PRAGMA index_info('idx_events_ts_cover')")?;
     let cols = st.query_map(&[], |r| r.column_opt_string(2))?;
     drop(st);
-    if cols.iter().flatten().any(|c| c == "provider_tag") {
-        return Ok(());
+    if !cols.iter().flatten().any(|c| c == "provider_tag") {
+        conn.exec("BEGIN IMMEDIATE")?;
+        let res = (|| {
+            conn.exec("DROP INDEX IF EXISTS idx_events_ts_cover")?;
+            conn.exec(COVERING_INDEX_SQL)?;
+            Ok(())
+        })();
+        if res.is_ok() {
+            conn.exec("COMMIT")?;
+        } else {
+            let _ = conn.exec("ROLLBACK");
+            return res;
+        }
     }
-    conn.exec("BEGIN IMMEDIATE")?;
-    let res = (|| {
-        conn.exec("DROP INDEX IF EXISTS idx_events_ts_cover")?;
-        conn.exec(COVERING_INDEX_SQL)?;
-        Ok(())
-    })();
-    if res.is_ok() {
-        conn.exec("COMMIT")
-    } else {
-        let _ = conn.exec("ROLLBACK");
-        res
-    }
+    conn.exec("CREATE INDEX IF NOT EXISTS idx_events_model ON usage_events(model_id);")
 }
 
 
@@ -256,6 +256,9 @@ impl PulseDatabase {
                     continue;
                 }
                 let encoded = serde_json::to_string(v).unwrap_or_else(|_| "null".to_owned());
+                if encoded.len() > 8_192 {
+                    continue;
+                }
                 self.conn.execute(
                     "INSERT INTO ui_prefs (key, value_json, updated_ms) VALUES (?, ?, ?)
                      ON CONFLICT(key) DO UPDATE SET value_json = excluded.value_json, updated_ms = excluded.updated_ms",

@@ -114,35 +114,15 @@ impl PulseDatabase {
         }
 
         let (where_sql, where_args) = build_where(win.start_ms, win.end_ms, params);
-        let rows = self
-            .conn
-            .prepare(&format!(
-                "SELECT e.agent_id, e.provider_tag, m.canonical_name, m.is_priced, e.ts_ms,
-                        e.fresh_in, e.cache_hit, e.cache_write, e.out_visible, e.out_thought,
-                        e.cost_micro_usd, e.explicit_cost, e.ttft_ms, e.tps_x10, e.timing_tier
-                 FROM usage_events e
-                 JOIN dim_models m ON m.model_id = e.model_id
-                 WHERE {where_sql}"
-            ))?
-            .query_map(&where_args, |r| {
-                (
-                    r.column_i64(0),
-                    r.column_string(1),
-                    r.column_string(2),
-                    r.column_i64(3),
-                    r.column_i64(4),
-                    r.column_i64(5),
-                    r.column_i64(6),
-                    r.column_i64(7),
-                    r.column_i64(8),
-                    r.column_i64(9),
-                    r.column_i64(10),
-                    r.column_opt_i64(11),
-                    r.column_opt_i64(12),
-                    r.column_opt_i64(13),
-                    r.column_i64(14),
-                )
-            })?;
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT e.agent_id, e.provider_tag, m.canonical_name, m.is_priced, e.ts_ms,
+                    e.fresh_in, e.cache_hit, e.cache_write, e.out_visible, e.out_thought,
+                    e.cost_micro_usd, e.explicit_cost, e.ttft_ms, e.tps_x10, e.timing_tier
+             FROM usage_events e
+             JOIN dim_models m ON m.model_id = e.model_id
+             WHERE {where_sql}"
+        ))?;
+        stmt.bind_all(&where_args)?;
 
         let mut bucket_map: BTreeMap<String, SeriesBucket> = BTreeMap::new();
         if win.bucket_mode == "hourly" {
@@ -186,9 +166,25 @@ impl PulseDatabase {
         let mut all_tps = Vec::new();
         let (mut fi, mut ch, mut cw, mut ov, mut ot, mut total_cost) = (0i64, 0i64, 0i64, 0i64, 0i64, 0i64);
         let mut unpriced_reqs = 0usize;
-        let row_count = rows.len();
+        let mut row_count = 0usize;
 
-        for (aid, ptag, cname, is_priced, ts_ms, rfi, rch, rcw, rov, rot, rcost, exp, ttft, tps, tier) in rows {
+        while stmt.step()? {
+            row_count += 1;
+            let aid = stmt.column_i64(0);
+            let ptag = stmt.column_string(1);
+            let cname = stmt.column_string(2);
+            let is_priced = stmt.column_i64(3);
+            let ts_ms = stmt.column_i64(4);
+            let rfi = stmt.column_i64(5);
+            let rch = stmt.column_i64(6);
+            let rcw = stmt.column_i64(7);
+            let rov = stmt.column_i64(8);
+            let rot = stmt.column_i64(9);
+            let rcost = stmt.column_i64(10);
+            let exp = stmt.column_opt_i64(11);
+            let ttft = stmt.column_opt_i64(12);
+            let tps = stmt.column_opt_i64(13);
+            let tier = stmt.column_i64(14);
             let is_unp = usize::from(exp.is_none() && is_priced == 0);
             fi += rfi;
             ch += rch;
@@ -248,6 +244,7 @@ impl PulseDatabase {
                 all_tps.push(p);
             }
         }
+        drop(stmt);
 
         let providers = to_agg_rows(prov_acc);
         let models = to_agg_rows(mod_acc);

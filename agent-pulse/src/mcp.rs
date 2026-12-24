@@ -56,6 +56,22 @@ const UI_QUERY_KEYS: &[&str] = &[
 ];
 
 const SET_PREFS_KEYS: &[&str] = &["action", "setPrefs"];
+const UPDATE_PRICING_KEYS: &[&str] = &[
+    "action",
+    "range",
+    "startMs",
+    "endMs",
+    "logStartMs",
+    "logEndMs",
+    "tzOffsetMin",
+    "agentFilter",
+    "modelFilter",
+    "subagentFilter",
+    "tab",
+    "page",
+    "pageSize",
+    "splitModelsBySource",
+];
 const VALID_AGENTS: &[&str] = &["all", "agy", "pi", "codex", "opencode"];
 const VALID_SUBS: &[&str] = &["all", "main", "subagent"];
 const VALID_TABS: &[&str] = &["logs", "providers", "models"];
@@ -255,6 +271,7 @@ pub fn handle_request(
                             Ok(tool_result("ok", Some(json!({ "ok": true, "prefs": updated })), false))
                         }
                         "update_pricing" => {
+                            check_allowed(&args_map, UPDATE_PRICING_KEYS, "ui_query(update_pricing)")?;
                             let q = parse_query_params(&args_map)?;
                             let fetched = fetch_ccswitch_pricing(10);
                             let mut db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;

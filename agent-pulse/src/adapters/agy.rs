@@ -175,8 +175,17 @@ impl AgentAdapter for AgyAdapter {
         {
             Ok(rows) => rows,
             Err(err) => {
+                let mut next = cursor.clone();
+                if !err.is_busy() {
+                    next.inode = st_info.db_meta.inode;
+                    next.file_size = st_info.db_meta.size;
+                    next.mtime_ms = st_info.db_meta.mtime_ms;
+                    next.wal_size = st_info.wal_size;
+                    next.wal_mtime_ms = st_info.wal_mtime_ms;
+                    next.updated_ms = now_ms();
+                }
                 return ScanResult {
-                    cursor: cursor.clone(),
+                    cursor: next,
                     records: Vec::new(),
                     skipped_busy: err.is_busy(),
                     skipped_unchanged: !err.is_busy(),
@@ -277,7 +286,8 @@ impl AgentAdapter for AgyAdapter {
                 step_idx = if step_timings.contains_key(&expected) {
                     Some(expected)
                 } else {
-                    step_idxs.iter().copied().find(|&si| si > lsi)
+                    let pos = step_idxs.partition_point(|&si| si <= lsi);
+                    step_idxs.get(pos).copied()
                 };
             }
             if step_idx.is_none() && !all_have_last_step && (gm_idx as usize) < step_idxs.len() && gm_idx >= 0 {

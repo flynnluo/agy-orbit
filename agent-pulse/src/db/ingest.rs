@@ -28,7 +28,8 @@ impl PulseDatabase {
         let mut dirty_kinetics: BTreeSet<(i64, i64)> = BTreeSet::new();
 
         const PREV_SQL: &str =
-            "SELECT model_id, is_subagent, fresh_in, cache_hit, cache_write, out_visible, out_thought, cost_micro_usd \
+            "SELECT model_id, is_subagent, fresh_in, cache_hit, cache_write, out_visible, out_thought, \
+                    cost_micro_usd, ts_ms, provider_tag, subagent_type, explicit_cost \
              FROM usage_events WHERE event_uid = ?";
         const UPSERT_SQL: &str =
             "INSERT INTO usage_events (
@@ -85,159 +86,167 @@ impl PulseDatabase {
         let mut meta_stmt = conn.prepare(META_SQL)?;
         let mut rev_stmt = conn.prepare(REV_SQL)?;
 
-        let num_chunks = if records.is_empty() { 0 } else { records.len().div_ceil(300) };
-        let tx_count = num_chunks.max(1);
+        // Single WAL transaction avoids partial commits with unsynced cursors/revs.
+        conn.exec("BEGIN IMMEDIATE")?;
+        let res: Result<(), SqliteError> = (|| {
+            for rec in records.iter() {
+                let model_key = if rec.raw_model.is_empty() {
+                    "unknown"
+                } else {
+                    rec.raw_model.as_str()
+                };
+                let Some((model_id, price)) = model_cache.get(model_key) else {
+                    continue;
+                };
+                let model_id = *model_id;
+                let fi = rec.fresh_in.max(0);
+                let ch = rec.cache_hit.max(0);
+                let cw = rec.cache_write.max(0);
+                let ov = rec.out_visible.max(0);
+                let ot = rec.out_thought.max(0);
+                let is_sub = i64::from(rec.is_subagent);
+                let cost = pricing.compute_cost_micro_usd(
+                    price,
+                    fi,
+                    ch,
+                    cw,
+                    ov,
+                    ot,
+                    rec.explicit_cost_micro_usd,
+                );
 
-        for tx_idx in 0..tx_count {
-            let chunk: &[NormalizedUsageRecord] = if records.is_empty() {
-                &[]
-            } else {
-                let start = tx_idx * 300;
-                let end = (start + 300).min(records.len());
-                &records[start..end]
-            };
-            let is_final = tx_idx + 1 == tx_count;
+                let prev = prev_stmt.query_row_opt(&[SqlVal::Text(rec.event_uid.clone())], |r| {
+                    (
+                        r.column_i64(0),
+                        r.column_i64(1),
+                        r.column_i64(2),
+                        r.column_i64(3),
+                        r.column_i64(4),
+                        r.column_i64(5),
+                        r.column_i64(6),
+                        r.column_i64(7),
+                        r.column_i64(8),
+                        r.column_string(9),
+                        r.column_string(10),
+                        r.column_opt_i64(11),
+                    )
+                })?;
 
-            conn.exec("BEGIN IMMEDIATE")?;
-            let res: Result<(), SqliteError> = (|| {
-                for rec in chunk {
-                    let Some((model_id, price)) = model_cache.get(&rec.raw_model) else {
+                let is_update = prev.is_some();
+                if let Some(p) = prev {
+                    if p.0 == model_id
+                        && p.1 == is_sub
+                        && p.2 == fi
+                        && p.3 == ch
+                        && p.4 == cw
+                        && p.5 == ov
+                        && p.6 == ot
+                        && p.7 == cost
+                        && p.8 == rec.ts_ms
+                        && p.9 == rec.provider_tag
+                        && p.10 == rec.subagent_type
+                        && p.11 == rec.explicit_cost_micro_usd
+                    {
                         continue;
-                    };
-                    let model_id = *model_id;
-                    let fi = rec.fresh_in.max(0);
-                    let ch = rec.cache_hit.max(0);
-                    let cw = rec.cache_write.max(0);
-                    let ov = rec.out_visible.max(0);
-                    let ot = rec.out_thought.max(0);
-                    let is_sub = i64::from(rec.is_subagent);
-                    let cost = pricing.compute_cost_micro_usd(
-                        price,
-                        fi,
-                        ch,
-                        cw,
-                        ov,
-                        ot,
-                        rec.explicit_cost_micro_usd,
-                    );
-
-                    let prev = prev_stmt.query_row_opt(&[SqlVal::Text(rec.event_uid.clone())], |r| {
-                        (
-                            r.column_i64(0),
-                            r.column_i64(1),
-                            r.column_i64(2),
-                            r.column_i64(3),
-                            r.column_i64(4),
-                            r.column_i64(5),
-                            r.column_i64(6),
-                            r.column_i64(7),
-                        )
-                    })?;
-
-                    if let Some(p) = prev {
-                        if p == (model_id, is_sub, fi, ch, cw, ov, ot, cost) {
-                            continue;
-                        }
-                    }
-
-                    let mut k_state = kinetic_cache
-                        .get(&(rec.agent_id, model_id))
-                        .cloned()
-                        .unwrap_or_default();
-                    let (timing, upd_state) =
-                        evaluate_turn_timing(&rec.timing, fi, ch + cw, ov + ot, &mut k_state);
-                    if upd_state {
-                        kinetic_cache.insert((rec.agent_id, model_id), k_state);
-                        dirty_kinetics.insert((rec.agent_id, model_id));
-                    }
-
-                    upsert_stmt.bind_all(&[
-                        SqlVal::Text(rec.event_uid.clone()),
-                        SqlVal::Int(rec.ts_ms),
-                        SqlVal::Int(rec.agent_id),
-                        SqlVal::Text(rec.session_id.clone()),
-                        SqlVal::Text(rec.provider_tag.clone()),
-                        SqlVal::Int(model_id),
-                        SqlVal::Int(is_sub),
-                        SqlVal::Text(rec.subagent_type.clone()),
-                        SqlVal::Int(fi),
-                        SqlVal::Int(ch),
-                        SqlVal::Int(cw),
-                        SqlVal::Int(ov),
-                        SqlVal::Int(ot),
-                        SqlVal::Int(cost),
-                        rec.explicit_cost_micro_usd.map(SqlVal::Int).unwrap_or(SqlVal::Null),
-                        timing.duration_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
-                        timing.ttft_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
-                        timing.tps_x10.map(SqlVal::Int).unwrap_or(SqlVal::Null),
-                        SqlVal::Int(i64::from(timing.timing_tier)),
-                    ])?;
-                    let _ = upsert_stmt.step()?;
-
-                    if prev.is_some() {
-                        updated += 1;
-                    } else {
-                        inserted += 1;
                     }
                 }
 
-                let ts = now_ms();
-                for (aid, mid) in std::mem::take(&mut dirty_kinetics) {
-                    if let Some(st) = kinetic_cache.get(&(aid, mid)) {
-                        let tj = serde_json::to_string(&st.theta).unwrap_or_else(|_| "[]".to_owned());
-                        let cj = serde_json::to_string(&st.cov).unwrap_or_else(|_| "[]".to_owned());
-                        kinetic_stmt.bind_all(&[
-                            SqlVal::Int(aid),
-                            SqlVal::Int(mid),
-                            SqlVal::Int(st.sample_count),
-                            SqlVal::Text(tj),
-                            SqlVal::Text(cj),
-                            SqlVal::Int(ts),
-                        ])?;
-                        let _ = kinetic_stmt.step()?;
-                    }
+                let mut k_state = kinetic_cache
+                    .get(&(rec.agent_id, model_id))
+                    .cloned()
+                    .unwrap_or_default();
+                let (timing, upd_state) =
+                    evaluate_turn_timing(&rec.timing, fi, ch + cw, ov + ot, &mut k_state);
+                // Only fold new turns into online Huber-RLS so mid-stream updates don't double-count.
+                if upd_state && !is_update {
+                    kinetic_cache.insert((rec.agent_id, model_id), k_state);
+                    dirty_kinetics.insert((rec.agent_id, model_id));
                 }
 
-                if is_final {
-                    for c in cursors {
-                        cursor_stmt.bind_all(&[
-                            SqlVal::Text(c.source_path.clone()),
-                            SqlVal::Int(c.agent_id),
-                            SqlVal::Text(c.inode.clone()),
-                            SqlVal::Int(c.byte_offset as i64),
-                            SqlVal::Int(c.last_rowid),
-                            SqlVal::Int(c.file_size as i64),
-                            SqlVal::Int(c.mtime_ms),
-                            SqlVal::Int(c.wal_size as i64),
-                            SqlVal::Int(c.wal_mtime_ms),
-                            SqlVal::Int(c.aux_offset as i64),
-                            SqlVal::Text(c.aux_inode.clone()),
-                            SqlVal::Int(c.aux_size as i64),
-                            SqlVal::Int(if c.updated_ms > 0 { c.updated_ms } else { ts }),
-                        ])?;
-                        let _ = cursor_stmt.step()?;
-                    }
-                    if inserted > 0 || updated > 0 {
-                        rev_stmt.bind_all(&[SqlVal::Int(ts)])?;
-                        let _ = rev_stmt.step()?;
-                    }
-                    if let Some(sync_ms) = last_sync_ms {
-                        meta_stmt.bind_all(&[
-                            SqlVal::Text("last_sync_ms".to_owned()),
-                            SqlVal::Text(sync_ms.to_string()),
-                            SqlVal::Int(sync_ms),
-                        ])?;
-                        let _ = meta_stmt.step()?;
-                    }
+                upsert_stmt.bind_all(&[
+                    SqlVal::Text(rec.event_uid.clone()),
+                    SqlVal::Int(rec.ts_ms),
+                    SqlVal::Int(rec.agent_id),
+                    SqlVal::Text(rec.session_id.clone()),
+                    SqlVal::Text(rec.provider_tag.clone()),
+                    SqlVal::Int(model_id),
+                    SqlVal::Int(is_sub),
+                    SqlVal::Text(rec.subagent_type.clone()),
+                    SqlVal::Int(fi),
+                    SqlVal::Int(ch),
+                    SqlVal::Int(cw),
+                    SqlVal::Int(ov),
+                    SqlVal::Int(ot),
+                    SqlVal::Int(cost),
+                    rec.explicit_cost_micro_usd.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                    timing.duration_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                    timing.ttft_ms.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                    timing.tps_x10.map(SqlVal::Int).unwrap_or(SqlVal::Null),
+                    SqlVal::Int(i64::from(timing.timing_tier)),
+                ])?;
+                let _ = upsert_stmt.step()?;
+
+                if is_update {
+                    updated += 1;
+                } else {
+                    inserted += 1;
                 }
-                Ok(())
-            })();
-            if res.is_ok() {
-                conn.exec("COMMIT")?;
-            } else {
-                let _ = conn.exec("ROLLBACK");
-                return Err(res.unwrap_err());
             }
+
+            let ts = now_ms();
+            for (aid, mid) in std::mem::take(&mut dirty_kinetics) {
+                if let Some(st) = kinetic_cache.get(&(aid, mid)) {
+                    let tj = serde_json::to_string(&st.theta).unwrap_or_else(|_| "[]".to_owned());
+                    let cj = serde_json::to_string(&st.cov).unwrap_or_else(|_| "[]".to_owned());
+                    kinetic_stmt.bind_all(&[
+                        SqlVal::Int(aid),
+                        SqlVal::Int(mid),
+                        SqlVal::Int(st.sample_count),
+                        SqlVal::Text(tj),
+                        SqlVal::Text(cj),
+                        SqlVal::Int(ts),
+                    ])?;
+                    let _ = kinetic_stmt.step()?;
+                }
+            }
+
+            for c in cursors {
+                cursor_stmt.bind_all(&[
+                    SqlVal::Text(c.source_path.clone()),
+                    SqlVal::Int(c.agent_id),
+                    SqlVal::Text(c.inode.clone()),
+                    SqlVal::Int(c.byte_offset as i64),
+                    SqlVal::Int(c.last_rowid),
+                    SqlVal::Int(c.file_size as i64),
+                    SqlVal::Int(c.mtime_ms),
+                    SqlVal::Int(c.wal_size as i64),
+                    SqlVal::Int(c.wal_mtime_ms),
+                    SqlVal::Int(c.aux_offset as i64),
+                    SqlVal::Text(c.aux_inode.clone()),
+                    SqlVal::Int(c.aux_size as i64),
+                    SqlVal::Int(if c.updated_ms > 0 { c.updated_ms } else { ts }),
+                ])?;
+                let _ = cursor_stmt.step()?;
+            }
+            if inserted > 0 || updated > 0 {
+                rev_stmt.bind_all(&[SqlVal::Int(ts)])?;
+                let _ = rev_stmt.step()?;
+            }
+            if let Some(sync_ms) = last_sync_ms {
+                meta_stmt.bind_all(&[
+                    SqlVal::Text("last_sync_ms".to_owned()),
+                    SqlVal::Text(sync_ms.to_string()),
+                    SqlVal::Int(sync_ms),
+                ])?;
+                let _ = meta_stmt.step()?;
+            }
+            Ok(())
+        })();
+        if res.is_ok() {
+            conn.exec("COMMIT")?;
+        } else {
+            let _ = conn.exec("ROLLBACK");
+            return Err(res.unwrap_err());
         }
 
         drop(prev_stmt);
@@ -279,47 +288,53 @@ impl PulseDatabase {
 
         self.conn.exec("BEGIN IMMEDIATE")?;
         let res: Result<(), SqliteError> = (|| {
+            let mut upd_model = self
+                .conn
+                .prepare("UPDATE dim_models SET canonical_name = ?, is_priced = ? WHERE model_id = ?")?;
             for (mid, raw_name) in models {
                 let p = self.pricing.resolve(&raw_name);
-                self.conn.execute(
-                    "UPDATE dim_models SET canonical_name = ?, is_priced = ? WHERE model_id = ?",
-                    &[
-                        SqlVal::Text(p.canonical_name.clone()),
-                        SqlVal::Int(i64::from(p.is_priced)),
-                        SqlVal::Int(mid),
-                    ],
-                )?;
+                upd_model.bind_all(&[
+                    SqlVal::Text(p.canonical_name.clone()),
+                    SqlVal::Int(i64::from(p.is_priced)),
+                    SqlVal::Int(mid),
+                ])?;
+                let _ = upd_model.step()?;
                 price_by_id.insert(mid, p);
             }
+            drop(upd_model);
 
-            let events = self
+            let mut sel_stmt = self.conn.prepare(
+                "SELECT event_uid, model_id, fresh_in, cache_hit, cache_write, out_visible, out_thought, \
+                        explicit_cost, cost_micro_usd \
+                 FROM usage_events",
+            )?;
+            let mut upd_stmt = self
                 .conn
-                .prepare(
-                    "SELECT event_uid, model_id, fresh_in, cache_hit, cache_write, out_visible, out_thought, explicit_cost \
-                     FROM usage_events",
-                )?
-                .query_map(&[], |r| {
-                    (
-                        r.column_string(0),
-                        r.column_i64(1),
-                        r.column_i64(2),
-                        r.column_i64(3),
-                        r.column_i64(4),
-                        r.column_i64(5),
-                        r.column_i64(6),
-                        r.column_opt_i64(7),
-                    )
-                })?;
-
-            for (uid, mid, fi, ch, cw, ov, ot, exp) in events {
+                .prepare("UPDATE usage_events SET cost_micro_usd = ? WHERE event_uid = ?")?;
+            sel_stmt.bind_all(&[])?;
+            let mut pending: Vec<(String, i64)> = Vec::new();
+            while sel_stmt.step()? {
+                let mid = sel_stmt.column_i64(1);
                 if let Some(p) = price_by_id.get(&mid) {
+                    let fi = sel_stmt.column_i64(2);
+                    let ch = sel_stmt.column_i64(3);
+                    let cw = sel_stmt.column_i64(4);
+                    let ov = sel_stmt.column_i64(5);
+                    let ot = sel_stmt.column_i64(6);
+                    let exp = sel_stmt.column_opt_i64(7);
+                    let old_cost = sel_stmt.column_i64(8);
                     let cost = self.pricing.compute_cost_micro_usd(p, fi, ch, cw, ov, ot, exp);
-                    self.conn.execute(
-                        "UPDATE usage_events SET cost_micro_usd = ? WHERE event_uid = ?",
-                        &[SqlVal::Int(cost), SqlVal::Text(uid)],
-                    )?;
+                    if cost != old_cost {
+                        pending.push((sel_stmt.column_string(0), cost));
+                    }
                 }
             }
+            drop(sel_stmt);
+            for (uid, cost) in pending {
+                upd_stmt.bind_all(&[SqlVal::Int(cost), SqlVal::Text(uid)])?;
+                let _ = upd_stmt.step()?;
+            }
+            drop(upd_stmt);
             self.conn.exec(
                 "DELETE FROM dim_models WHERE NOT EXISTS (SELECT 1 FROM usage_events e WHERE e.model_id = dim_models.model_id)",
             )?;

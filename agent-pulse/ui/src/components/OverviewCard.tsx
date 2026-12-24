@@ -5,6 +5,7 @@ import { UiIcon } from "../icons";
 import {
   chartCollapsed,
   chartMetric,
+  compactLayout,
   expandedLogUid,
   loading,
   logEndMs,
@@ -134,18 +135,20 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
       logEndMs.value = null;
     } else if (total > 0) {
       const tzMs = payload.tzOffsetMin * 60_000;
-      if (payload.bucketMode === "hourly") {
+      if (payload.bucketMode === "hourly" && payload.endMs - payload.startMs <= 90_000_000) {
         const hour = Number.parseInt(b.bucketKey, 10);
         const s = payload.startMs + hour * 3_600_000;
         selectedBucketKey.value = b.bucketKey;
         logStartMs.value = s;
         logEndMs.value = s + 3_600_000 - 1;
-      } else {
+      } else if (payload.bucketMode === "daily") {
         const [yy, mm, dd] = b.bucketKey.split("-").map(Number);
         const s = Date.UTC(yy, mm - 1, dd) - tzMs;
         selectedBucketKey.value = b.bucketKey;
         logStartMs.value = s;
         logEndMs.value = s + 86_400_000 - 1;
+      } else {
+        return;
       }
       tab.value = "logs";
       page.value = 1;
@@ -159,7 +162,8 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
   const pinnedBucket = series.find((b) => b.bucketKey === selectedBucketKey.value);
   const hoverBucket = hoverIdx >= 0 ? series[hoverIdx] : undefined;
   const hoverPct = hoverIdx >= 0 ? (count <= 1 ? 50 : (hoverIdx / (count - 1)) * 100) : 50;
-  const clampedTipPct = Math.max(11, Math.min(89, hoverPct));
+  const padTip = compactLayout.value ? 18 : 11;
+  const clampedTipPct = Math.max(padTip, Math.min(100 - padTip, hoverPct));
   const hoverTokTotal = hoverBucket
     ? hoverBucket.freshIn + hoverBucket.cacheHit + hoverBucket.cacheWrite + hoverBucket.outTotal
     : 0;
@@ -180,12 +184,22 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
   }, [count, payload.bucketMode]);
 
   const fmtTick = (v: number) =>
-    isCost ? (v === 0 ? "$0" : v < 1 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`) : v === 0 ? "0" : fmtTok(Math.round(v));
+    isCost
+      ? v === 0
+        ? "$0"
+        : v < 0.01
+          ? `$${v.toFixed(4)}`
+          : v < 1
+            ? `$${v.toFixed(2)}`
+            : `$${Math.round(v)}`
+      : v === 0
+        ? "0"
+        : fmtTok(Math.round(v));
 
   return (
     <section class={`orbit-card ap-overview${loading.value ? " ap-is-refetching" : ""}`}>
       <div class="ap-kpi-grid">
-        <div>
+        <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Total Cost</div>
           <div class="ap-kpi-val">{fmtUsd(kpi.totalCostMicroUsd)}</div>
           <div class="ap-kpi-sub">
@@ -194,21 +208,21 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
               : `Cache hits ${fmtTok(kpi.cacheHit)}${kpi.cacheWrite > 0 ? ` · writes ${fmtTok(kpi.cacheWrite)}` : ""}`}
           </div>
         </div>
-        <div>
+        <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Total Requests</div>
           <div class="ap-kpi-val">{kpi.totalRequests.toLocaleString()}</div>
           <div class="ap-kpi-sub">
             Med {fmtSpeed(kpi.medianTpsX10, kpiEst)} · {fmtTtft(kpi.medianTtftMs, kpiEst)}
           </div>
         </div>
-        <div>
+        <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Tokens Processed</div>
           <div class="ap-kpi-val">{fmtTok(kpi.tokensProcessed)}</div>
           <div class="ap-kpi-sub">
             In {fmtTok(totalIn)} · Out {fmtTok(kpi.outTotal)}
           </div>
         </div>
-        <div>
+        <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Cache Hit Rate</div>
           <div class="ap-kpi-val">{kpi.cacheHitRatePct.toFixed(1)}%</div>
           <div class="ap-kpi-sub">
@@ -219,7 +233,7 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
 
       <div class={`ap-chart-sec${isCollapsed ? " is-collapsed" : ""}`}>
         <div class="ap-chart-head">
-          <div class="orbit-row" style={{ gap: "6px" }}>
+          <div class="orbit-row ap-chart-head-left">
             <button
               type="button"
               class="ap-chart-toggle"
@@ -237,26 +251,41 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
                 {isCost ? "Cost" : "Tokens"} · {payload.bucketMode}
               </span>
             </button>
-            {!isCollapsed && (
-              <SegmentedTabs
-                ariaLabel="Chart metric"
-                value={chartMetric.value}
-                onChange={(val) => {
-                  chartMetric.value = val;
-                  persistPrefs({ chartMetric: val });
+            {pinnedBucket && (
+              <button
+                type="button"
+                class="ap-chip-clear ap-chart-pill"
+                title="Clear time bucket filter"
+                onClick={() => {
+                  selectedBucketKey.value = null;
+                  logStartMs.value = null;
+                  logEndMs.value = null;
+                  expandedLogUid.value = null;
+                  page.value = 1;
+                  void runQuery();
                 }}
-                options={[
-                  { value: "tokens", label: "Tokens" },
-                  { value: "cost", label: "Cost" },
-                ]}
-              />
+              >
+                <span>
+                  {pinnedBucket.label} · {pinnedBucket.reqCount} reqs · {fmtUsd(pinnedBucket.costMicroUsd)}
+                </span>
+                <UiIcon kind="close" size={10} />
+              </button>
             )}
           </div>
-          <div class="ap-chart-tip">
-            {pinnedBucket
-              ? `${pinnedBucket.label} · ${pinnedBucket.reqCount} reqs · ${fmtUsd(pinnedBucket.costMicroUsd)}`
-              : ""}
-          </div>
+          {!isCollapsed && (
+            <SegmentedTabs
+              ariaLabel="Chart metric"
+              value={chartMetric.value}
+              onChange={(val) => {
+                chartMetric.value = val;
+                persistPrefs({ chartMetric: val });
+              }}
+              options={[
+                { value: "tokens", label: "Tokens" },
+                { value: "cost", label: "Cost" },
+              ]}
+            />
+          )}
         </div>
 
         {!isCollapsed && (
@@ -302,12 +331,13 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
                 const xPct = count <= 1 ? 50 : (i / (count - 1)) * 100;
                 const yPct = (pts[i].y / H) * 100;
                 const active = hoverIdx === i || selectedBucketKey.value === b.bucketKey;
-                const hidden = values[i] === 0 && !active;
+                const hidden = !active && (values[i] === 0 || (maxY > 0 && values[i] / maxY < 0.015));
+                if (hidden) return null;
                 return (
                   <div
                     key={b.bucketKey}
                     class={`ap-chart-dot${active ? " is-active" : ""}`}
-                    style={{ left: `${xPct}%`, top: `${yPct}%`, opacity: hidden ? 0 : undefined }}
+                    style={{ left: `${xPct}%`, top: `${yPct}%` }}
                   />
                 );
               })}

@@ -196,8 +196,14 @@ pub fn evaluate_turn_timing(
                         ok = false;
                         break;
                     }
-                    next_p[r * 4 + c] = avg;
-                    next_p[c * 4 + r] = avg;
+                    // Cap covariance growth to prevent windup on unexcited dimensions.
+                    let bounded = if r == c {
+                        avg.min(DEFAULT_COV[r * 4 + c] * 10.0)
+                    } else {
+                        avg.clamp(-1e6, 1e6)
+                    };
+                    next_p[r * 4 + c] = bounded;
+                    next_p[c * 4 + r] = bounded;
                 }
                 if !ok {
                     break;

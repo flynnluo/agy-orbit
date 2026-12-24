@@ -58,6 +58,9 @@ export const fmtTtft = (ms: number | null, est: boolean): string =>
 export const fmtAgo = (tsMs: number | null): string =>
   formatRelativeAge(tsMs, { prefix: "Synced ", empty: "Not synced", justNowSec: 10 });
 
+export const shortenHomePath = (path: string): string =>
+  path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
+
 export const RANGE_LABELS: Record<TimeRangePreset, string> = {
   today: "Today",
   yesterday: "Yesterday",

@@ -56,16 +56,15 @@ export const logStartMs = signal<number | null>(null);
 export const logEndMs = signal<number | null>(null);
 
 export const sourcesOpen = signal(false);
-export const helpOpen = signal(false);
 export const colsOpen = signal(false);
 export const compactLayout = signal<boolean>(
   typeof window !== "undefined" && typeof window.matchMedia === "function"
-    ? window.matchMedia("(max-width: 640px)").matches
+    ? window.matchMedia("(max-width: 680px)").matches
     : false,
 );
 
 if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-  const mq = window.matchMedia("(max-width: 640px)");
+  const mq = window.matchMedia("(max-width: 680px)");
   const onChange = (e: MediaQueryListEvent) => {
     compactLayout.value = e.matches;
   };
@@ -81,18 +80,21 @@ let liveDelayMs = LIVE_POLL_BASE_MS;
 let pendingPayload: DashboardPayload | null = null;
 
 function anyPopoverOpen(): boolean {
-  return sourcesOpen.value || helpOpen.value || colsOpen.value;
+  return sourcesOpen.value || colsOpen.value;
 }
 
-export function closeAllPopovers(flushPending = true): void {
-  sourcesOpen.value = false;
-  helpOpen.value = false;
-  colsOpen.value = false;
-  if (flushPending && pendingPayload) {
+export function flushPendingPayload(): void {
+  if (!anyPopoverOpen() && pendingPayload) {
     const p = pendingPayload;
     pendingPayload = null;
     hydrateFromPayload(p);
   }
+}
+
+export function closeAllPopovers(flushPending = true): void {
+  sourcesOpen.value = false;
+  colsOpen.value = false;
+  if (flushPending) flushPendingPayload();
 }
 
 export function resetLiveDelay(): void {
@@ -169,11 +171,12 @@ export async function runLivePoll(): Promise<void> {
   liveInFlight = true;
   const seq = querySeq;
   try {
+    const knownRev = pendingPayload?.dataRev ?? dataRev.value;
     const sc = await callUiQuery<DashboardPayload | UnchangedPayload>(
       buildQueryArgs({
         action: "query",
         triggerSync: true,
-        ...(dataRev.value !== null ? { ifChangedSince: dataRev.value } : {}),
+        ...(knownRev !== null ? { ifChangedSince: knownRev } : {}),
       }),
     );
     if (seq !== querySeq || !sc) return;
@@ -282,28 +285,37 @@ export function persistPrefs(entries: Record<string, unknown>): void {
 }
 
 const pricingAction = createRefreshAction(async () => {
+  const seq = ++querySeq;
+  pendingPayload = null;
+  loading.value = true;
   errorMsg.value = null;
+  let ok = false;
   try {
     const sc = await callUiQuery<DashboardPayload>(buildQueryArgs({ action: "update_pricing" }));
+    if (seq !== querySeq) return false;
     if (sc && sc.kpi) {
       hydrateFromPayload(sc);
       if (sc.pricingUpdate?.ok) {
         pushToast(`Updated ${sc.pricingUpdate.count ?? 0} models (${sc.pricingUpdate.version})`, "ok");
-        return true;
+        ok = true;
+      } else {
+        const msg = sc.pricingUpdate?.error || "Pricing update failed";
+        errorMsg.value = msg;
+        pushToast(msg, "err", 3800);
       }
-      const msg = sc.pricingUpdate?.error || "Pricing update failed";
-      errorMsg.value = msg;
-      pushToast(msg, "err", 3800);
-      return false;
+    } else {
+      loading.value = false;
+      pushToast("Empty response from server", "err");
     }
-    pushToast("Empty response from server", "err");
-    return false;
   } catch (err) {
+    if (seq !== querySeq) return false;
+    loading.value = false;
     const msg = err instanceof Error ? err.message : String(err);
     errorMsg.value = msg;
     pushToast(msg, "err", 3800);
-    return false;
   }
+  scheduleLivePoll();
+  return ok;
 });
 export const pricingRefreshing = pricingAction.refreshing;
 export const pricingDone = pricingAction.done;

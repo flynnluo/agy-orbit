@@ -52,9 +52,19 @@ export function SharedSvgDefs() {
 export function BrandPulseIcon({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <path fill="#4D9ABF" d="M5 27.8H13.48L24.73 6.61L24.27 25.39L18.52 36.2H5Z" />
-      <path fill="#F1BE58" d="M24.73 6.61L39.73 38.61L39.27 57.39L24.27 25.39Z" />
-      <path fill="#F09082" d="M39.73 38.61L45.48 27.8H59V36.2H50.52L39.27 57.39Z" />
+      <defs>
+        <linearGradient id="ap-brand-grad" x1="8" y1="32" x2="56" y2="32" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stop-color="#3B82F6" />
+          <stop offset="100%" stop-color="#22D3EE" />
+        </linearGradient>
+      </defs>
+      <path
+        d="M 8 33 H 18 L 24.5 18 L 33 46 L 41 25 L 46 33 H 56"
+        stroke="url(#ap-brand-grad)"
+        stroke-width="6.5"
+        stroke-linecap="round"
+        stroke-linejoin="round"
+      />
     </svg>
   );
 }
@@ -109,7 +119,7 @@ export function AgentIcon({ slug, size = 14 }: { slug: AgentSlug; size?: number 
   );
 }
 
-export type UiIconKind = "refresh" | "download" | "check" | "sliders" | "info" | "cols" | "chevron";
+export type UiIconKind = "refresh" | "download" | "check" | "sliders" | "cols" | "chevron" | "close";
 
 export function UiIcon({
   kind,
@@ -156,13 +166,8 @@ export function UiIcon({
           <path d="M9 4v16M15 4v16" />
         </>
       )}
-      {kind === "info" && (
-        <>
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 16v-4M12 8h.01" />
-        </>
-      )}
       {kind === "chevron" && <polyline points="9 6 15 12 9 18" />}
+      {kind === "close" && <path d="M18 6L6 18M6 6l12 12" />}
     </svg>
   );
 }

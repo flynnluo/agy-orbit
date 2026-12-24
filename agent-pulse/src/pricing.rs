@@ -401,7 +401,12 @@ pub fn parse_ccswitch_seed_pricing(rust_source: &str) -> Result<BTreeMap<String,
 }
 
 pub fn fetch_ccswitch_pricing(timeout_secs: u64) -> Result<(String, BTreeMap<String, RawPriceEntry>), String> {
-    let out = Command::new("/usr/bin/curl")
+    let curl_bin = if Path::new("/usr/bin/curl").is_file() {
+        "/usr/bin/curl"
+    } else {
+        "curl"
+    };
+    let out = Command::new(curl_bin)
         .args([
             "-fsSL",
             "--max-time",
@@ -508,5 +513,20 @@ mod tests {
         assert_eq!(map.len(), 55);
         assert_eq!(map["model-0"].inp, 1.5);
         assert_eq!(map["model-0"].cw, Some(1.875));
+    }
+
+    #[test]
+    fn embedded_catalog_aliases_resolve_and_effort_suffixes_match() {
+        let eng = PricingEngine::load(None, None);
+        for key in [
+            "claude-4-5-opus",
+            "claude-4-5-sonnet",
+            "claude-4-5-haiku",
+            "gpt-5-codex-high",
+            "gpt-5.1-low",
+        ] {
+            assert!(eng.resolve(key).is_priced, "expected priced: {key}");
+        }
+        assert_eq!(eng.resolve("gpt-5-codex-high").in_pm, eng.resolve("gpt-5-codex").in_pm);
     }
 }

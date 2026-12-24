@@ -69,6 +69,7 @@ CREATE INDEX IF NOT EXISTS idx_events_ts_cover ON usage_events(
     cost_micro_usd, explicit_cost, ttft_ms, tps_x10, timing_tier
 );
 CREATE INDEX IF NOT EXISTS idx_events_agent_ts ON usage_events(agent_id, ts_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_events_model ON usage_events(model_id);
 
 CREATE TABLE IF NOT EXISTS model_kinetic_state (
     agent_id     INTEGER NOT NULL,

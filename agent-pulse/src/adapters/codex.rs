@@ -1,13 +1,28 @@
 //! Codex CLI Responses API session JSONL adapter.
 
 use crate::adapters::{now_ms, parse_ts_ms, pos_int, walk_jsonl, AgentAdapter, ScanContext};
-use crate::jsonl::scan_jsonl_incremental;
+use crate::jsonl::{scan_jsonl_incremental, stat_file_meta};
 use crate::types::{
     NormalizedUsageRecord, RawTurnTiming, ScanResult, SourceProbeStatus, SyncCursor, AGENT_CODEX,
 };
 use crate::util::proc_env;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
+
+#[derive(Default, Serialize, Deserialize)]
+struct CodexResume {
+    #[serde(default)]
+    sid: String,
+    #[serde(default)]
+    m: String,
+    #[serde(default)]
+    p: String,
+    #[serde(default)]
+    tk: String,
+    #[serde(default)]
+    ts: Option<i64>,
+}
 
 fn codex_root(home_dir: &Path) -> PathBuf {
     proc_env("CODEX_HOME")
@@ -71,18 +86,44 @@ impl AgentAdapter for CodexAdapter {
         ctx: &ScanContext,
     ) -> ScanResult {
         let path = Path::new(source_path);
-        let mut session_id = path
+        let default_sid = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("session")
             .to_owned();
-        let mut current_model = "gpt-5-codex".to_owned();
-        let mut provider_tag = "Session logs".to_owned();
-        let mut turn_start_ms: Option<i64> = None;
+        let meta = match stat_file_meta(path) {
+            Some(m) => m,
+            None => {
+                return ScanResult {
+                    cursor: cursor.clone(),
+                    records: Vec::new(),
+                    skipped_busy: false,
+                    skipped_unchanged: true,
+                };
+            }
+        };
+        let rotated_pre = (cursor.inode != "0" && cursor.inode != meta.inode) || meta.size < cursor.byte_offset;
+        if !rotated_pre && meta.size == cursor.byte_offset {
+            return ScanResult {
+                cursor: cursor.clone(),
+                records: Vec::new(),
+                skipped_busy: false,
+                skipped_unchanged: true,
+            };
+        }
+        let resume = if !rotated_pre && cursor.byte_offset > 0 && cursor.aux_inode.starts_with('{') {
+            serde_json::from_str::<CodexResume>(&cursor.aux_inode).unwrap_or_default()
+        } else {
+            CodexResume::default()
+        };
+        let mut session_id = if resume.sid.is_empty() { default_sid } else { resume.sid };
+        let mut current_model = if resume.m.is_empty() { "gpt-5-codex".to_owned() } else { resume.m };
+        let mut provider_tag = if resume.p.is_empty() { "Session logs".to_owned() } else { resume.p };
+        let mut turn_start_ms: Option<i64> = resume.ts;
         let mut first_chunk_ts_ms: Option<i64> = None;
         let mut last_chunk_ts_ms: Option<i64> = None;
         let mut first_chunk_tokens_est: i64 = 0;
-        let mut last_total_key = String::new();
+        let mut last_total_key = resume.tk;
         let mut seq = cursor.last_rowid;
         let mut records = Vec::new();
         let fallback_now = now_ms();
@@ -260,6 +301,14 @@ impl AgentAdapter for CodexAdapter {
             };
         }
         let next_rowid = if res.reset { records.len() as i64 } else { seq };
+        let next_aux = serde_json::to_string(&CodexResume {
+            sid: session_id,
+            m: current_model,
+            p: provider_tag,
+            tk: last_total_key,
+            ts: turn_start_ms,
+        })
+        .unwrap_or_else(|_| "0".to_owned());
         ScanResult {
             cursor: SyncCursor {
                 source_path: source_path.to_owned(),
@@ -272,7 +321,7 @@ impl AgentAdapter for CodexAdapter {
                 wal_size: 0,
                 wal_mtime_ms: 0,
                 aux_offset: 0,
-                aux_inode: "0".to_owned(),
+                aux_inode: next_aux,
                 aux_size: 0,
                 updated_ms: now_ms(),
             },

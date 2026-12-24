@@ -1,4 +1,5 @@
 import { Badge, Button, Popover, SegmentedTabs } from "../kit";
+import { Fragment } from "preact";
 import { useEffect, useRef, useState } from "preact/hooks";
 import {
   TAB_COLS,
@@ -18,7 +19,7 @@ import {
   colsOpen,
   compactLayout,
   expandedLogUid,
-  helpOpen,
+  flushPendingPayload,
   loading,
   logEndMs,
   logStartMs,
@@ -84,7 +85,7 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
       if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
-      if (sourcesOpen.value || helpOpen.value || colsOpen.value || loading.value) return;
+      if (sourcesOpen.value || colsOpen.value || loading.value) return;
       const target = e.target as HTMLElement | null;
       if (target) {
         const tag = target.tagName;
@@ -323,8 +324,9 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
               }}
             >
               {payload.bucketMode === "hourly"
-                ? `${selectedBucketKey.value}:00 ×`
-                : `${selectedBucketKey.value.slice(5)} ×`}
+                ? `${selectedBucketKey.value}:00`
+                : selectedBucketKey.value.slice(5)}
+              <UiIcon kind="close" size={10} />
             </button>
           )}
 
@@ -332,57 +334,75 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
             open={colsOpen.value}
             onOpenChange={(v) => {
               colsOpen.value = v;
+              if (!v) flushPendingPayload();
             }}
             align="end"
+            class="ap-cols-pop"
             trigger={
               <Button
-                variant={colsOpen.value ? "primary" : "subtle"}
+                variant="subtle"
                 iconOnly
                 size="sm"
+                class={colsOpen.value ? "ap-icon-btn--active" : undefined}
                 title="Choose visible columns"
                 aria-label="Choose visible columns"
+                aria-expanded={colsOpen.value}
                 onClick={() => {
-                  colsOpen.value = !colsOpen.value;
+                  const next = !colsOpen.value;
+                  colsOpen.value = next;
+                  if (!next) flushPendingPayload();
                 }}
               >
                 <UiIcon kind="cols" size={13} />
               </Button>
             }
           >
-            <div class="orbit-row-between" style={{ marginBottom: "6px" }}>
-              <span style={{ fontSize: "11.5px", fontWeight: 600 }}>Visible columns</span>
-              <Button variant="ghost" size="sm" onClick={resetCols}>
+            <div class="ap-cols-head">
+              <span class="ap-pop-title">Visible columns</span>
+              <Button variant="ghost" size="sm" class="ap-cols-reset" onClick={resetCols}>
                 Reset
               </Button>
             </div>
-            <div class="ap-col-grid">
-              {colDefs.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  class="ap-col-item"
-                  disabled={c.locked === true}
-                  onClick={() => toggleCol(c.id, c.locked)}
-                >
-                  <span class="ap-col-check">{visSet.has(c.id) ? "✓" : ""}</span>
-                  <span>{c.label}</span>
-                </button>
-              ))}
+            <div class="ap-pop-stack">
+              <div class="ap-pop-card">
+                <div class="ap-col-grid">
+                  {colDefs.map((c) => {
+                    const checked = visSet.has(c.id);
+                    return (
+                      <button
+                        key={c.id}
+                        type="button"
+                        class={`ap-col-item${checked ? " is-checked" : ""}`}
+                        aria-pressed={checked}
+                        disabled={c.locked === true}
+                        onClick={() => toggleCol(c.id, c.locked)}
+                      >
+                        <span class="ap-col-check">
+                          {checked ? <UiIcon kind="check" size={11} /> : null}
+                        </span>
+                        <span class="ap-col-label">{c.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+              {activeTab === "models" && (
+                <div class="ap-pop-card ap-cols-opt-card">
+                  <label class="ap-toggle-label">
+                    <input
+                      type="checkbox"
+                      checked={splitModelsBySource.value}
+                      onChange={(e) => {
+                        const checked = (e.currentTarget as HTMLInputElement).checked;
+                        splitModelsBySource.value = checked;
+                        void runQuery({ savePrefs: { splitModelsBySource: checked } });
+                      }}
+                    />
+                    <span>Split models by source</span>
+                  </label>
+                </div>
+              )}
             </div>
-            {activeTab === "models" && (
-              <label class="ap-toggle-label" style={{ marginTop: "8px", paddingTop: "8px", borderTop: "1px solid var(--agy-border)", width: "100%" }}>
-                <input
-                  type="checkbox"
-                  checked={splitModelsBySource.value}
-                  onChange={(e) => {
-                    const checked = (e.currentTarget as HTMLInputElement).checked;
-                    splitModelsBySource.value = checked;
-                    void runQuery({ savePrefs: { splitModelsBySource: checked } });
-                  }}
-                />
-                <span>Split models by source</span>
-              </label>
-            )}
           </Popover>
         </div>
       </div>
@@ -416,9 +436,8 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
                     const outTot = r.outVisible + r.outThought;
                     const expanded = expandedLogUid.value === r.eventUid;
                     return (
-                      <>
+                      <Fragment key={r.eventUid}>
                         <tr
-                          key={r.eventUid}
                           class="data-row"
                           onClick={() => {
                             expandedLogUid.value = expanded ? null : r.eventUid;
@@ -464,7 +483,7 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
                             </td>
                           </tr>
                         )}
-                      </>
+                      </Fragment>
                     );
                   })}
                 </tbody>
@@ -526,7 +545,7 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
 
       {activeTab === "logs" && payload.totalRows > payload.pageSize && (
         <div class="ap-pager">
-          <span>
+          <span class="ap-num">
             Page {page.value} of {totalPages} ({payload.totalRows.toLocaleString()} rows · {payload.pageSize}/page)
           </span>
           <div class="orbit-row" style={{ gap: "6px" }}>

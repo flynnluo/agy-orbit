@@ -91,7 +91,13 @@ where
             break;
         }
         let to_read = READ_CHUNK_BYTES.min((meta.size - offset) as usize);
-        let n = file.read(&mut buf[..to_read]).ok()?;
+        let n = loop {
+            match file.read(&mut buf[..to_read]) {
+                Ok(n) => break n,
+                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+                Err(_) => return None,
+            }
+        };
         if n == 0 {
             break;
         }

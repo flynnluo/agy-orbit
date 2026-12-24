@@ -1,6 +1,6 @@
 import { CustomSelect, SegmentedTabs, type TabOption } from "../kit";
 import { RANGE_LABELS } from "../format";
-import { AgentIcon } from "../icons";
+import { AgentIcon, UiIcon } from "../icons";
 import {
   agentFilter,
   expandedLogUid,
@@ -109,7 +109,8 @@ export function FilterBar({ payload }: { payload: DashboardPayload }) {
           title="Reset all filters to default"
           onClick={resetFilters}
         >
-          Reset ×
+          <span>Reset</span>
+          <UiIcon kind="close" size={10} />
         </button>
       )}
     </div>

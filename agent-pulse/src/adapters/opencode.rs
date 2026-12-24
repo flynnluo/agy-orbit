@@ -120,19 +120,30 @@ impl AgentAdapter for OpenCodeAdapter {
         };
 
         let use_v2 = tables.contains("session_message");
+        let has_session_v2 = tables.contains("session_v2");
         if !use_v2 && !tables.contains("message") {
+            let mut next = cursor.clone();
+            next.inode = st_info.db_meta.inode;
+            next.file_size = st_info.db_meta.size;
+            next.mtime_ms = st_info.db_meta.mtime_ms;
+            next.wal_size = st_info.wal_size;
+            next.wal_mtime_ms = st_info.wal_mtime_ms;
+            next.updated_ms = now_ms();
             return ScanResult {
-                cursor: cursor.clone(),
+                cursor: next,
                 records: Vec::new(),
                 skipped_busy: false,
                 skipped_unchanged: true,
             };
         }
 
-        let sql = if use_v2 {
+        let sql = if use_v2 && has_session_v2 {
             "SELECT m.id, m.session_id, m.time_created, m.time_updated, m.data, s.parent_id AS parent_id \
              FROM session_message m LEFT JOIN session_v2 s ON s.id = m.session_id \
              WHERE m.type = 'assistant' AND m.time_updated >= ? ORDER BY m.time_updated ASC"
+        } else if use_v2 {
+            "SELECT id, session_id, time_created, time_updated, data, NULL AS parent_id \
+             FROM session_message WHERE type = 'assistant' AND time_updated >= ? ORDER BY time_updated ASC"
         } else {
             "SELECT id, session_id, time_created, time_updated, data, NULL AS parent_id \
              FROM message WHERE time_updated >= ? ORDER BY time_updated ASC"
@@ -152,8 +163,17 @@ impl AgentAdapter for OpenCodeAdapter {
         }) {
             Ok(r) => r,
             Err(err) => {
+                let mut next = cursor.clone();
+                if !err.is_busy() {
+                    next.inode = st_info.db_meta.inode;
+                    next.file_size = st_info.db_meta.size;
+                    next.mtime_ms = st_info.db_meta.mtime_ms;
+                    next.wal_size = st_info.wal_size;
+                    next.wal_mtime_ms = st_info.wal_mtime_ms;
+                    next.updated_ms = now_ms();
+                }
                 return ScanResult {
-                    cursor: cursor.clone(),
+                    cursor: next,
                     records: Vec::new(),
                     skipped_busy: err.is_busy(),
                     skipped_unchanged: !err.is_busy(),

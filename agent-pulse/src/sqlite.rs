@@ -1,7 +1,7 @@
 //! Minimal safe wrapper over system `libsqlite3` (zero extra crates).
 
 use std::error::Error;
-use std::ffi::{c_char, c_double, c_int, c_void, CStr, CString};
+use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::fmt;
 use std::ptr;
 use std::slice;
@@ -63,7 +63,6 @@ extern "C" {
     fn sqlite3_finalize(stmt: *mut Sqlite3Stmt) -> c_int;
     fn sqlite3_bind_null(stmt: *mut Sqlite3Stmt, idx: c_int) -> c_int;
     fn sqlite3_bind_int64(stmt: *mut Sqlite3Stmt, idx: c_int, val: i64) -> c_int;
-    fn sqlite3_bind_double(stmt: *mut Sqlite3Stmt, idx: c_int, val: c_double) -> c_int;
     fn sqlite3_bind_text(
         stmt: *mut Sqlite3Stmt,
         idx: c_int,
@@ -71,6 +70,7 @@ extern "C" {
         len: c_int,
         destructor: Option<unsafe extern "C" fn(*mut c_void)>,
     ) -> c_int;
+    #[cfg(test)]
     fn sqlite3_bind_blob(
         stmt: *mut Sqlite3Stmt,
         idx: c_int,
@@ -97,8 +97,9 @@ pub struct SqliteError {
 
 impl SqliteError {
     pub fn is_busy(&self) -> bool {
-        self.code == SQLITE_BUSY
-            || self.code == SQLITE_LOCKED
+        let base = self.code & 0xff;
+        base == SQLITE_BUSY
+            || base == SQLITE_LOCKED
             || self.message.contains("SQLITE_BUSY")
             || self.message.contains("database is locked")
     }
@@ -113,64 +114,12 @@ impl fmt::Display for SqliteError {
 impl Error for SqliteError {}
 
 #[derive(Debug, Clone)]
-#[allow(dead_code)]
 pub enum SqlVal {
     Null,
     Int(i64),
-    Real(f64),
     Text(String),
+    #[cfg(test)]
     Blob(Vec<u8>),
-}
-
-impl From<i64> for SqlVal {
-    fn from(v: i64) -> Self {
-        Self::Int(v)
-    }
-}
-
-impl From<i32> for SqlVal {
-    fn from(v: i32) -> Self {
-        Self::Int(v as i64)
-    }
-}
-
-impl From<u64> for SqlVal {
-    fn from(v: u64) -> Self {
-        Self::Int(v as i64)
-    }
-}
-
-impl From<usize> for SqlVal {
-    fn from(v: usize) -> Self {
-        Self::Int(v as i64)
-    }
-}
-
-impl From<f64> for SqlVal {
-    fn from(v: f64) -> Self {
-        Self::Real(v)
-    }
-}
-
-impl From<&str> for SqlVal {
-    fn from(v: &str) -> Self {
-        Self::Text(v.to_owned())
-    }
-}
-
-impl From<String> for SqlVal {
-    fn from(v: String) -> Self {
-        Self::Text(v)
-    }
-}
-
-impl<T: Into<SqlVal>> From<Option<T>> for SqlVal {
-    fn from(v: Option<T>) -> Self {
-        match v {
-            Some(inner) => inner.into(),
-            None => Self::Null,
-        }
-    }
 }
 
 pub struct Connection {
@@ -301,7 +250,6 @@ impl<'conn> Statement<'conn> {
             let rc = match val {
                 SqlVal::Null => unsafe { sqlite3_bind_null(self.raw, pos) },
                 SqlVal::Int(n) => unsafe { sqlite3_bind_int64(self.raw, pos, *n) },
-                SqlVal::Real(f) => unsafe { sqlite3_bind_double(self.raw, pos, *f) },
                 SqlVal::Text(s) => unsafe {
                     sqlite3_bind_text(
                         self.raw,
@@ -311,6 +259,7 @@ impl<'conn> Statement<'conn> {
                         sqlite_transient(),
                     )
                 },
+                #[cfg(test)]
                 SqlVal::Blob(b) => unsafe {
                     sqlite3_bind_blob(
                         self.raw,

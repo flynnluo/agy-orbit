@@ -1,13 +1,26 @@
 //! Pi session JSONL adapter.
 
 use crate::adapters::{now_ms, parse_ts_ms, pos_f64, pos_int, walk_jsonl, AgentAdapter, ScanContext};
-use crate::jsonl::scan_jsonl_incremental;
+use crate::jsonl::{scan_jsonl_incremental, stat_file_meta};
 use crate::types::{
     NormalizedUsageRecord, RawTurnTiming, ScanResult, SourceProbeStatus, SyncCursor, AGENT_PI,
 };
 use crate::util::proc_env;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::path::{Path, PathBuf};
+
+#[derive(Default, Serialize, Deserialize)]
+struct PiResume {
+    #[serde(default)]
+    sid: String,
+    #[serde(default)]
+    m: String,
+    #[serde(default)]
+    p: String,
+    #[serde(default)]
+    u: Option<i64>,
+}
 
 fn pi_sessions_root(home_dir: &Path) -> PathBuf {
     if let Some(d) = proc_env("PI_SESSIONS_DIR") {
@@ -86,14 +99,40 @@ impl AgentAdapter for PiAdapter {
         ctx: &ScanContext,
     ) -> ScanResult {
         let path = Path::new(source_path);
-        let mut session_id = path
+        let default_sid = path
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("session")
             .to_owned();
-        let mut current_model = "unknown".to_owned();
-        let mut current_provider = "Session logs".to_owned();
-        let mut last_user_ts_ms: Option<i64> = None;
+        let meta = match stat_file_meta(path) {
+            Some(m) => m,
+            None => {
+                return ScanResult {
+                    cursor: cursor.clone(),
+                    records: Vec::new(),
+                    skipped_busy: false,
+                    skipped_unchanged: true,
+                };
+            }
+        };
+        let rotated_pre = (cursor.inode != "0" && cursor.inode != meta.inode) || meta.size < cursor.byte_offset;
+        if !rotated_pre && meta.size == cursor.byte_offset {
+            return ScanResult {
+                cursor: cursor.clone(),
+                records: Vec::new(),
+                skipped_busy: false,
+                skipped_unchanged: true,
+            };
+        }
+        let resume = if !rotated_pre && cursor.byte_offset > 0 && cursor.aux_inode.starts_with('{') {
+            serde_json::from_str::<PiResume>(&cursor.aux_inode).unwrap_or_default()
+        } else {
+            PiResume::default()
+        };
+        let mut session_id = if resume.sid.is_empty() { default_sid } else { resume.sid };
+        let mut current_model = if resume.m.is_empty() { "unknown".to_owned() } else { resume.m };
+        let mut current_provider = if resume.p.is_empty() { "Session logs".to_owned() } else { resume.p };
+        let mut last_user_ts_ms: Option<i64> = resume.u;
         let mut seq = cursor.last_rowid;
         let mut records = Vec::new();
         let fallback_now = now_ms();
@@ -260,6 +299,13 @@ impl AgentAdapter for PiAdapter {
             };
         }
         let next_rowid = if res.reset { records.len() as i64 } else { seq };
+        let next_aux = serde_json::to_string(&PiResume {
+            sid: session_id,
+            m: current_model,
+            p: current_provider,
+            u: last_user_ts_ms,
+        })
+        .unwrap_or_else(|_| "0".to_owned());
         ScanResult {
             cursor: SyncCursor {
                 source_path: source_path.to_owned(),
@@ -272,7 +318,7 @@ impl AgentAdapter for PiAdapter {
                 wal_size: 0,
                 wal_mtime_ms: 0,
                 aux_offset: 0,
-                aux_inode: "0".to_owned(),
+                aux_inode: next_aux,
                 aux_size: 0,
                 updated_ms: now_ms(),
             },

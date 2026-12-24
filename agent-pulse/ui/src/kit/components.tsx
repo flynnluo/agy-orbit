@@ -56,11 +56,13 @@ export function Popover({ open, onOpenChange, trigger, align = "start", class: c
   const anchorRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
+  const posRef = useRef<{ top: number; left: number; origin: string } | null>(null);
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
 
   useEffect(() => {
     if (open) {
+      posRef.current = null;
       setRendered(true);
       setClosing(false);
       return;
@@ -70,23 +72,35 @@ export function Popover({ open, onOpenChange, trigger, align = "start", class: c
     const t = window.setTimeout(() => {
       setRendered(false);
       setClosing(false);
+      posRef.current = null;
     }, POP_EXIT_MS);
     return () => window.clearTimeout(t);
   }, [open, rendered]);
+
+  const applyPos = (p: HTMLDivElement, pos: { top: number; left: number; origin: string }) => {
+    p.style.top = `${pos.top}px`;
+    p.style.left = `${pos.left}px`;
+    p.style.transformOrigin = pos.origin;
+  };
 
   const place = () => {
     const a = anchorRef.current;
     const p = panelRef.current;
     if (!a || !p) return;
     const ar = a.getBoundingClientRect();
-    const pr = p.getBoundingClientRect();
+    const pw = p.offsetWidth;
+    const ph = p.offsetHeight;
     const pad = 8;
-    const flip = window.innerHeight - ar.bottom - pad < pr.height + 6 && ar.top - pad > window.innerHeight - ar.bottom - pad;
-    const top = flip ? Math.max(pad, ar.top - pr.height - 6) : Math.min(ar.bottom + 6, Math.max(pad, window.innerHeight - pr.height - pad));
-    const left = Math.max(pad, Math.min(align === "end" ? ar.right - pr.width : ar.left, Math.max(pad, window.innerWidth - pr.width - pad)));
-    p.style.top = `${Math.round(top)}px`;
-    p.style.left = `${Math.round(left)}px`;
-    p.style.transformOrigin = `${flip ? "bottom" : "top"} ${align === "end" ? "right" : "left"}`;
+    const flip = window.innerHeight - ar.bottom - pad < ph + 6 && ar.top - pad > window.innerHeight - ar.bottom - pad;
+    const top = Math.round(
+      flip ? Math.max(pad, ar.top - ph - 6) : Math.min(ar.bottom + 6, Math.max(pad, window.innerHeight - ph - pad)),
+    );
+    const left = Math.round(
+      Math.max(pad, Math.min(align === "end" ? ar.right - pw : ar.left, Math.max(pad, window.innerWidth - pw - pad))),
+    );
+    const pos = { top, left, origin: `${flip ? "bottom" : "top"} ${align === "end" ? "right" : "left"}` };
+    posRef.current = pos;
+    applyPos(p, pos);
   };
 
   useLayoutEffect(() => {
@@ -104,15 +118,36 @@ export function Popover({ open, onOpenChange, trigger, align = "start", class: c
       document.body.appendChild(host);
       hostRef.current = host;
     }
+    const known = posRef.current;
     render(
-      <div ref={panelRef} class={["orbit-popover", closing ? "orbit-popover--closing" : "", className ?? ""].filter(Boolean).join(" ")} role="dialog" style={{ visibility: "hidden" }}>
+      <div
+        ref={panelRef}
+        class={["orbit-popover", closing ? "orbit-popover--closing" : "", className ?? ""].filter(Boolean).join(" ")}
+        role="dialog"
+        style={
+          known
+            ? { top: `${known.top}px`, left: `${known.left}px`, transformOrigin: known.origin, visibility: "visible" }
+            : { visibility: "hidden" }
+        }
+      >
         {children}
       </div>,
       host,
     );
-    place();
+    if (!closing && !known) {
+      place();
+    } else if (panelRef.current && posRef.current) {
+      applyPos(panelRef.current, posRef.current);
+    }
     if (panelRef.current) panelRef.current.style.visibility = "visible";
   });
+
+  useEffect(() => {
+    if (!open || !panelRef.current || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => place());
+    ro.observe(panelRef.current);
+    return () => ro.disconnect();
+  }, [open, rendered, align]);
 
   useEffect(() => () => {
     if (hostRef.current) {

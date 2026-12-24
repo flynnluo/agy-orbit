@@ -173,7 +173,7 @@ fn cli_sync_statusline_maintain_and_mcp_round_trip() {
     );
 
     assert_eq!(by_id(&resps, 1)["result"]["protocolVersion"], "2025-11-25");
-    assert_eq!(by_id(&resps, 1)["result"]["serverInfo"]["version"], "0.0.0");
+    assert_eq!(by_id(&resps, 1)["result"]["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let tools = by_id(&resps, 2)["result"]["tools"].as_array().unwrap();
     assert_eq!(tools.len(), 2);
@@ -238,6 +238,25 @@ fn cli_sync_statusline_maintain_and_mcp_round_trip() {
     );
     assert_eq!(by_id(&resps3, 9)["result"]["structuredContent"]["kpi"]["totalRequests"], 2);
     assert_eq!(by_id(&resps3, 10)["result"]["structuredContent"]["kpi"]["totalRequests"], 3);
+
+    // 6. Codex incremental append preserves session_id/model/provider and deduplicates last total_token_usage
+    let mut codex_append = fs::OpenOptions::new().append(true).open(&codex_file).unwrap();
+    let tot2 = json!({"input_tokens":800,"cached_input_tokens":200,"output_tokens":450,"reasoning_output_tokens":100});
+    let last2 = json!({"input_tokens":300,"cached_input_tokens":0,"output_tokens":150,"reasoning_output_tokens":0});
+    writeln!(
+        codex_append,
+        "{}\n{}",
+        json!({"type":"event_msg","timestamp":today_iso,"payload":{"type":"token_count","info":{"total_token_usage":total_usage,"last_token_usage":total_usage}}}),
+        json!({"type":"event_msg","timestamp":today_iso,"payload":{"type":"token_count","info":{"total_token_usage":tot2,"last_token_usage":last2}}}),
+    )
+    .unwrap();
+    drop(codex_append);
+    let sync2 = Command::new(BIN)
+        .args(["sync", "--data-dir", data.to_str().unwrap(), "--home-dir", home.to_str().unwrap()])
+        .output()
+        .unwrap();
+    let sync2_json: Value = serde_json::from_slice(&sync2.stdout).unwrap();
+    assert_eq!(sync2_json["inserted"], 1, "expected exactly 1 new codex row after dedup: {sync2_json}");
 
     let _ = fs::remove_dir_all(&root);
 }

@@ -1,16 +1,17 @@
 //! Self-contained dual-framing JSON-RPC 2.0 stdio transport & MCP App helpers for agent-pulse.
 
-use serde::Deserialize;
 use serde_json::{json, Map, Value};
 use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+static NEXT_REQ_GEN: AtomicU64 = AtomicU64::new(1);
 
 pub const MCP_APP_MIME: &str = "text/html;profile=mcp-app";
 pub const MCP_PROTOCOL_VERSION: &str = "2025-03-26";
@@ -243,12 +244,8 @@ enum FramingMode {
     ContentLength,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone)]
 pub struct JsonRpcRequest {
-    #[allow(dead_code)]
-    pub jsonrpc: Option<String>,
-    #[allow(dead_code)]
-    pub id: Option<Value>,
     pub method: String,
     pub params: Option<Value>,
 }
@@ -327,16 +324,18 @@ where
 }
 
 struct ActiveGuard {
-    key: Option<String>,
-    in_flight: Arc<Mutex<HashMap<String, CancelToken>>>,
+    key: Option<(String, u64)>,
+    in_flight: Arc<Mutex<HashMap<String, (u64, CancelToken)>>>,
     drain: Arc<(Mutex<usize>, Condvar)>,
 }
 
 impl Drop for ActiveGuard {
     fn drop(&mut self) {
-        if let Some(k) = self.key.take() {
+        if let Some((k, gen)) = self.key.take() {
             if let Ok(mut guard) = self.in_flight.lock() {
-                guard.remove(&k);
+                if guard.get(&k).is_some_and(|(cur_gen, _)| *cur_gen == gen) {
+                    guard.remove(&k);
+                }
             }
         }
         let (lock, cv) = &*self.drain;
@@ -349,12 +348,12 @@ impl Drop for ActiveGuard {
 }
 
 fn cancel_and_drain(
-    in_flight: &Arc<Mutex<HashMap<String, CancelToken>>>,
+    in_flight: &Arc<Mutex<HashMap<String, (u64, CancelToken)>>>,
     drain: &Arc<(Mutex<usize>, Condvar)>,
     timeout: Duration,
 ) {
     if let Ok(guard) = in_flight.lock() {
-        for tok in guard.values() {
+        for (_, tok) in guard.values() {
             tok.cancel();
         }
     }
@@ -424,13 +423,7 @@ fn write_frame<W: Write>(writer: &mut W, mode: FramingMode, obj: &Value) -> io::
 
 fn emit_json<W: Write>(out: &Arc<Mutex<(W, FramingMode)>>, mode: Option<FramingMode>, obj: &Value) {
     if let Ok(mut guard) = out.lock() {
-        let effective = match mode {
-            Some(m) => {
-                guard.1 = m;
-                m
-            }
-            None => guard.1,
-        };
+        let effective = mode.unwrap_or(guard.1);
         let _ = write_frame(&mut guard.0, effective, obj);
     }
 }
@@ -533,6 +526,7 @@ fn is_inline_control_method(method: &str) -> bool {
         method,
         "initialize"
             | "notifications/initialized"
+            | "initialized"
             | "ping"
             | "tools/list"
             | "resources/list"
@@ -542,6 +536,7 @@ fn is_inline_control_method(method: &str) -> bool {
 
 fn send_reply<W: Write + Send + 'static>(
     out: &Arc<Mutex<(W, FramingMode)>>,
+    mode: FramingMode,
     is_notification: bool,
     raw_id: Option<Value>,
     response: Result<Value, RpcError>,
@@ -554,7 +549,7 @@ fn send_reply<W: Write + Send + 'static>(
         Ok(result) => json!({ "jsonrpc": "2.0", "id": reply_id, "result": result }),
         Err(err) => error_envelope(reply_id, err.code, err.message),
     };
-    emit_json(out, None, &envelope);
+    emit_json(out, Some(mode), &envelope);
 }
 
 fn dispatch_raw<W, F>(
@@ -562,7 +557,7 @@ fn dispatch_raw<W, F>(
     mode: FramingMode,
     handler: &Arc<F>,
     out: &Arc<Mutex<(W, FramingMode)>>,
-    in_flight: &Arc<Mutex<HashMap<String, CancelToken>>>,
+    in_flight: &Arc<Mutex<HashMap<String, (u64, CancelToken)>>>,
     drain: &Arc<(Mutex<usize>, Condvar)>,
 ) where
     W: Write + Send + 'static,
@@ -596,24 +591,19 @@ fn dispatch_raw<W, F>(
     if method == "notifications/cancelled" {
         if let Some(key) = params.as_ref().and_then(|p| p.get("requestId")).and_then(id_key) {
             if let Ok(guard) = in_flight.lock() {
-                if let Some(token) = guard.get(&key) {
+                if let Some((_, token)) = guard.get(&key) {
                     token.cancel();
                 }
             }
         }
         return;
     }
-    let req = JsonRpcRequest {
-        jsonrpc: obj.get("jsonrpc").and_then(Value::as_str).map(str::to_owned),
-        id: raw_id.clone(),
-        method,
-        params,
-    };
+    let req = JsonRpcRequest { method, params };
     let is_notification = !has_id;
     let cancel = CancelToken::default();
     if is_inline_control_method(&req.method) {
         let response = handler(req, RequestContext { cancel });
-        send_reply(out, is_notification, raw_id, response);
+        send_reply(out, mode, is_notification, raw_id, response);
         return;
     }
     {
@@ -623,6 +613,7 @@ fn dispatch_raw<W, F>(
             drop(active);
             send_reply(
                 out,
+                mode,
                 is_notification,
                 raw_id,
                 Err(RpcError::new(
@@ -634,16 +625,18 @@ fn dispatch_raw<W, F>(
         }
         *active += 1;
     }
-    let key = raw_id.as_ref().and_then(id_key);
-    if let Some(k) = &key {
+    let gen = NEXT_REQ_GEN.fetch_add(1, Ordering::Relaxed);
+    let key = raw_id.as_ref().and_then(id_key).map(|k| (k, gen));
+    if let Some((k, g)) = &key {
         if let Ok(mut guard) = in_flight.lock() {
-            guard.insert(k.clone(), cancel.clone());
+            guard.insert(k.clone(), (*g, cancel.clone()));
         }
     }
     let handler_ref = Arc::clone(handler);
     let out_ref = Arc::clone(out);
     let in_flight_ref = Arc::clone(in_flight);
     let drain_ref = Arc::clone(drain);
+    let raw_id_fallback = raw_id.clone();
     let spawn_res = thread::Builder::new().spawn(move || {
         let _guard = ActiveGuard {
             key,
@@ -651,7 +644,7 @@ fn dispatch_raw<W, F>(
             drain: drain_ref,
         };
         let response = handler_ref(req, RequestContext { cancel });
-        send_reply(&out_ref, is_notification, raw_id, response);
+        send_reply(&out_ref, mode, is_notification, raw_id, response);
     });
     if let Err(err) = spawn_res {
         let (lock, cv) = &**drain;
@@ -663,8 +656,9 @@ fn dispatch_raw<W, F>(
         drop(active);
         send_reply(
             out,
+            mode,
             is_notification,
-            None,
+            raw_id_fallback,
             Err(RpcError::internal(format!("Failed to spawn request handler: {err}"))),
         );
     }
@@ -677,7 +671,8 @@ where
     let mut reader = io::stdin();
     let handler = Arc::new(handler);
     let out = Arc::new(Mutex::new((io::stdout(), FramingMode::Newline)));
-    let in_flight: Arc<Mutex<HashMap<String, CancelToken>>> = Arc::new(Mutex::new(HashMap::new()));
+    let in_flight: Arc<Mutex<HashMap<String, (u64, CancelToken)>>> =
+        Arc::new(Mutex::new(HashMap::new()));
     let drain: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
     let mut buffer: Vec<u8> = Vec::with_capacity(4096);
     let mut chunk = [0u8; 8192];
