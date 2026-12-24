@@ -1,8 +1,18 @@
 # agy-orbit
 
-Lightweight management framework hosting three **strictly independent, zero-compile-coupling** Antigravity plugins directly under the repository root, alongside a non-coupled native AGY design specification (`spec/`) and a standalone Rust orchestrator (`orbit-cli/`).
+> Release **v0.8.0** · Standalone management framework for three **zero-compile-coupling** Antigravity plugins, a non-coupled native AGY design spec (`spec/`), and a self-contained Rust orchestrator (`orbit-cli/`).
 
-Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optional `ui/` package (`package.json`, `build.mjs`, `kit/`), plugin ID, data directory, and independent semantic version (tagged `<plugin>@vX.Y.Z`, currently `v0.8.0`). There is **no** root Cargo workspace and **no** root npm workspace.
+Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optional `ui/` package (`package.json`, `build.mjs`, `kit/`), plugin ID, runtime data directory, and semantic version (tagged `<plugin>@vX.Y.Z`, repo release tagged `vX.Y.Z`). There is **no** root Cargo workspace and **no** root npm workspace.
+
+## Plugins at a Glance
+
+| Plugin | Kind | Version | Binary | UI Bundle (Budget) | Runtime Data |
+| --- | --- | --- | --- | --- | --- |
+| [`agy-nudge/`](agy-nudge/) | `PreInvocation` hook + CLI | `0.8.0` | `458K` | — | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agy-nudge` |
+| [`agent-pulse/`](agent-pulse/) | MCP App + CLI | `0.8.0` | `833K` | `98K` (`140 KiB`) | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agent-pulse` |
+| [`colab-slide/`](colab-slide/) | MCP App + Python shim | `0.8.0` | `1.1M` | `171K` (`180 KiB`) | `~/.config/colab-slide/` (`0o700` dirs, `0o600` files) |
+
+`orbit-cli` itself builds to a `428K` release binary invoked via `./orbit`.
 
 ## Directory Layout
 
@@ -14,10 +24,29 @@ agy-orbit/
 ├── spec/               # Non-coupled native AGY design & protocol reference
 │   ├── README.md       # Layout, visual/motion, MCP App, and install contract
 │   └── design-tokens.css  # Canonical host-mapped CSS tokens & compositor motion curves
-├── agy-nudge/          # v0.8.0 · Standalone Rust PreInvocation hook + status CLI + rules/AGENTS.md
-├── agent-pulse/        # v0.8.0 · Standalone Rust + SQLite telemetry dashboard + flat native AGY Preact UI
-└── colab-slide/        # v0.8.0 · Standalone Rust engine (7 model-visible + 4 app-only tools) + slim Python colab_cli shim + flat native AGY Preact UI
+├── agy-nudge/          # v0.8.0 · Rust PreInvocation hook + status CLI + rules/AGENTS.md
+├── agent-pulse/        # v0.8.0 · Rust + system libsqlite3 telemetry dashboard + Preact UI
+└── colab-slide/        # v0.8.0 · Rust gateway/scheduler + slim Python colab_cli shim + Preact UI
 ```
+
+## Prerequisites & Quick Start
+
+- **Toolchain**: Rust (`edition 2021`, `cargo`), Node.js + `npm` (for UI plugins), system `libsqlite3` (for `agent-pulse`), Python 3 (for `colab-slide/worker/` with packages from `colab-slide/worker/requirements.txt`: `google-colab-cli>=0.8.0`, `jupyter-kernel-client>=0.9.0`, `requests>=2.28`, `google-auth>=2.0`).
+- **Clone & install**:
+
+```bash
+git clone git@github.com:flynnluo/agy-orbit.git
+cd agy-orbit
+
+# Run full decoupling, spec-sync, version-sync, UI budget, and test gates
+./orbit check
+
+# Build release binaries and install into ~/.gemini/config/plugins/<id>/
+./orbit build all --release
+./orbit install all
+```
+
+Restart `agent-pulse` and `colab-slide` in Antigravity's **MCP Servers** settings after installing or upgrading. `agy-nudge` rules take effect in new conversations; its hook binary runs immediately on the next invocation.
 
 ## Management Commands
 
@@ -44,12 +73,33 @@ agy-orbit/
 ./orbit bump <name> <X.Y.Z>
 ```
 
-## Plugin Highlights
+> **Clean checkout / post-cleanup rebuild**: `dist/app.html`, `node_modules/`, and `target/` are gitignored. If `*/dist/app.html` is removed, run `npm ci && npm run build` inside `agent-pulse/ui/` and `colab-slide/ui/` (or run `./orbit build all --release` without `--skip-ui`) before compiling the Rust crates.
 
-- **`agy-nudge/`**: Lean `PreInvocation` hook (`stdin` fast path, inlined `util.rs`) and `status [--json]` CLI. User settings at `~/.gemini/config/plugins/agy-nudge/settings.json` are preserved across installs unless `--force` is passed.
-- **`agent-pulse/`**: Read-only multi-agent usage/cost/TTFT/TPS monitor (`agy`, `pi`, `codex`, `opencode`) using system `libsqlite3`. UI uses flat native AGY host-mapped surfaces, unified `Sources & Info` popover, and tucked `Split` option inside the column picker.
-- **`colab-slide/`**: Single-writer Rust engine for `~/.config/colab-slide/` (`0o700`/`0o600`), `.ipynb` v4 I/O, SSH probes (configurable interval, min `10s` or off), default-ON dual-mode keep-alive, and queue/job schedulers, paired with a stateless Python `colab_cli` shim. Exposes 7 cohesive model-visible MCP tools (`colab_slide`, `colab_status` including `webUrl`, `colab_session`, `colab_exec`, `colab_job`, `colab_files` including `export_log`, `colab_profile`) plus 4 app-only `ui_*` tools.
+## Plugin Details
+
+### `agy-nudge`
+- Lean `PreInvocation` hook with fast-path `stdin` handling, per-call active-time tracking, `no_ui_session` subagent filtering, and strict CLI diagnostics (`agy-nudge status [--json]`).
+- Lightweight hollow-glyph reporting contract (`plugin/rules/AGENTS.md` + `plugin/settings.json`):
+  - Single-line routine progress: `▹ <一句自然进展>`
+  - Key milestones / blockers: `◇ [<English Label>]` followed by concise `- Done:` / `- Finding:` / `- Blocker:` / `- Next:` bullets.
+- Existing `~/.gemini/config/plugins/agy-nudge/settings.json` is preserved across installs unless `--force` is passed.
+
+### `agent-pulse`
+- Read-only local usage, cost, cache-hit, and estimated TTFT/TPS monitor across `agy`, `pi`, `codex`, and `opencode`, backed by system `libsqlite3` (WAL single-transaction ingestion, bounded Huber-RLS kinetics, and slimmed embedded `schema/pricing.json`).
+- Exposes `open_dashboard` (model-visible) and `ui_query` (app-only), plus CLI subcommands `sync`, `statusline`, and `maintain` (`--data-dir` overrides default storage).
+- Preact UI aligns with native AGY flat surfaces, unified `Sources & Info` popover, fixed `Tokens`/`Cost` toggle layout, and column picker.
+
+### `colab-slide`
+- Single-writer Rust engine for `~/.config/colab-slide/` (`0o700`/`0o600`), bidirectional `.ipynb` v4 I/O with SHA-256 optimistic conflict checks, configurable SSH telemetry polling (`Off` / `10s` / `30s` / `60s` / `3m` / `5m`), default-ON dual-mode keep-alive, and queue/job schedulers, paired with a stateless Python `colab_cli` shim (`worker/`).
+- Exposes **7 model-visible MCP tools** (`colab_slide`, `colab_status`, `colab_session`, `colab_exec`, `colab_job`, `colab_files`, `colab_profile`) and **4 app-only tools** (`ui_poll_events`, `ui_overview`, `ui_session_detail`, `ui_action`).
+- Top-bar capsule UI merges CCU usage popover, Launch panel, Settings drawer (multi-expand sections), and unified `Notebook` / `Files` / `Log` workspace.
 
 ## Native AGY Alignment
 
-All UI plugins consume host CSS variables (`--color-*`, `--font-sans`, `--font-mono`) with exact light/dark fallbacks from `spec/design-tokens.css`. Ambient radial glows and heavy `backdrop-filter: blur(...)` glass surfaces are intentionally excluded in favor of crisp 1px borders, flat surfaces, and compositor-only (`transform`/`opacity`) transitions.
+All UI plugins consume host CSS variables (`--color-*`, `--font-sans`, `--font-mono`) with exact light/dark fallbacks vendored from `spec/design-tokens.css` into `<plugin>/ui/src/styles/00-tokens.css` (enforced by `./orbit check`). Ambient radial glows and heavy `backdrop-filter: blur(...)` surfaces are excluded in favor of crisp 1px borders, flat surfaces, and compositor-only (`transform`/`opacity`) transitions.
+
+## v0.8.0 Release Highlights
+
+- **Decoupled standalone architecture**: `pi-slice` extracted; `agy-nudge`, `agent-pulse`, `colab-slide`, and `orbit-cli` ship as zero-coupling standalone crates under the repo root.
+- **Cross-ablation hardening & efficiency**: Incremental resume state persisted for `codex`/`pi`, `pricing.json` slimmed (`-49.5%`), single-transaction WAL sync, stricter stdio framing/cancellation guards, `colab-slide` `save_jobs` slice fix, `probe_now` aligned to `settings.probeIntervalSec`, and `agy-nudge` strict CLI / malformed config error logging.
+- **UI & visual polish**: Native AGY flat theme alignment, refreshed `agy-nudge` and `agent-pulse` logos, `agent-pulse` typography and bottom-row spacing trim, `colab-slide` single-bar header / multi-expand Settings / ECG keep-alive capsule, and lightweight `▹` / `◇ [<English Label>]` nudge glyphs.
