@@ -2,8 +2,9 @@
 
 [package]
 name = "orbit-cli"
-version = "0.8.0"
+version = "0.1.0"
 edition = "2021"
+license-file = "LICENSE"
 description = "Standalone manifest-driven management CLI for agy-orbit plugins"
 
 [dependencies]

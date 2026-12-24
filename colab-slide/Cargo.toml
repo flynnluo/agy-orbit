@@ -2,8 +2,9 @@
 
 [package]
 name = "colab-slide"
-version = "0.8.0"
+version = "0.1.0"
 edition = "2021"
+license-file = "LICENSE"
 description = "Colab Slide MCP App gateway, scheduler, and notebook engine"
 
 [dependencies]

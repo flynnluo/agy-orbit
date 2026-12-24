@@ -2,8 +2,9 @@
 
 [package]
 name = "agent-pulse"
-version = "0.8.0"
+version = "0.1.0"
 edition = "2021"
+license-file = "LICENSE"
 description = "Lightweight non-intrusive local multi-agent usage, cost, and estimated TTFT/TPS monitor for Antigravity"
 
 [dependencies]

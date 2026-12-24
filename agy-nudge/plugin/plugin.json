@@ -1,7 +1,7 @@
 {
   "name": "agy-nudge",
   "displayName": "Agy Nudge",
-  "version": "0.8.0",
+  "version": "0.1.0",
   "logo": "assets/logo.svg",
   "description": "Lean, ultra-low-latency Rust PreInvocation hook for Antigravity: structured KV progress nudges, per-call active-time tracking, no_ui_session subagent filtering, and per-line CLI diagnostics.",
   "author": {

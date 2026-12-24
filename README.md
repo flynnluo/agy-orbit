@@ -1,6 +1,8 @@
 # agy-orbit
 
-> Release **v0.8.0** · Standalone management framework for three **zero-compile-coupling** Antigravity plugins, a non-coupled native AGY design spec (`spec/`), and a self-contained Rust orchestrator (`orbit-cli/`).
+[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+
+> Release **v0.1.0** · Standalone management framework for three **zero-compile-coupling** Antigravity plugins, a non-coupled native AGY design spec (`spec/`), and a self-contained Rust orchestrator (`orbit-cli/`).
 
 Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optional `ui/` package (`package.json`, `build.mjs`, `kit/`), plugin ID, runtime data directory, and semantic version (tagged `<plugin>@vX.Y.Z`, repo release tagged `vX.Y.Z`). There is **no** root Cargo workspace and **no** root npm workspace.
 
@@ -8,9 +10,9 @@ Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optiona
 
 | Plugin | Kind | Version | Binary | UI Bundle (Budget) | Runtime Data |
 | --- | --- | --- | --- | --- | --- |
-| [`agy-nudge/`](agy-nudge/) | `PreInvocation` hook + CLI | `0.8.0` | `458K` | — | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agy-nudge` |
-| [`agent-pulse/`](agent-pulse/) | MCP App + CLI | `0.8.0` | `833K` | `98K` (`140 KiB`) | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agent-pulse` |
-| [`colab-slide/`](colab-slide/) | MCP App + Python shim | `0.8.0` | `1.1M` | `171K` (`180 KiB`) | `~/.config/colab-slide/` (`0o700` dirs, `0o600` files) |
+| [`agy-nudge/`](agy-nudge/) | `PreInvocation` hook + CLI | `0.1.0` | `458K` | — | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agy-nudge` |
+| [`agent-pulse/`](agent-pulse/) | MCP App + CLI | `0.1.0` | `833K` | `98K` (`140 KiB`) | `$PLUGIN_DATA` or `~/.gemini/antigravity/plugin_data/agent-pulse` |
+| [`colab-slide/`](colab-slide/) | MCP App + Python shim | `0.1.0` | `1.1M` | `171K` (`180 KiB`) | `~/.config/colab-slide/` (`0o700` dirs, `0o600` files) |
 
 `orbit-cli` itself builds to a `428K` release binary invoked via `./orbit`.
 
@@ -18,15 +20,16 @@ Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optiona
 
 ```text
 agy-orbit/
+├── LICENSE             # MIT + NO CLAUDE License (MITNC-1.0)
 ├── plugins.toml        # Declarative registry parsed by orbit-cli
 ├── orbit               # Executable wrapper around orbit-cli/target/release/orbit-cli
-├── orbit-cli/          # v0.8.0 · Standalone Rust CLI: list / build / install / bump / test / sync-spec / check / bench
+├── orbit-cli/          # v0.1.0 · Standalone Rust CLI: list / build / install / bump / test / sync-spec / check / bench
 ├── spec/               # Non-coupled native AGY design & protocol reference
 │   ├── README.md       # Layout, visual/motion, MCP App, and install contract
 │   └── design-tokens.css  # Canonical host-mapped CSS tokens & compositor motion curves
-├── agy-nudge/          # v0.8.0 · Rust PreInvocation hook + status CLI + rules/AGENTS.md
-├── agent-pulse/        # v0.8.0 · Rust + system libsqlite3 telemetry dashboard + Preact UI
-└── colab-slide/        # v0.8.0 · Rust gateway/scheduler + slim Python colab_cli shim + Preact UI
+├── agy-nudge/          # v0.1.0 · Rust PreInvocation hook + status CLI + rules/AGENTS.md
+├── agent-pulse/        # v0.1.0 · Rust + system libsqlite3 telemetry dashboard + Preact UI
+└── colab-slide/        # v0.1.0 · Rust gateway/scheduler + slim Python colab_cli shim + Preact UI
 ```
 
 ## Prerequisites & Quick Start
@@ -98,8 +101,14 @@ Restart `agent-pulse` and `colab-slide` in Antigravity's **MCP Servers** setting
 
 All UI plugins consume host CSS variables (`--color-*`, `--font-sans`, `--font-mono`) with exact light/dark fallbacks vendored from `spec/design-tokens.css` into `<plugin>/ui/src/styles/00-tokens.css` (enforced by `./orbit check`). Ambient radial glows and heavy `backdrop-filter: blur(...)` surfaces are excluded in favor of crisp 1px borders, flat surfaces, and compositor-only (`transform`/`opacity`) transitions.
 
-## v0.8.0 Release Highlights
+## v0.1.0 Release Highlights
 
 - **Decoupled standalone architecture**: `pi-slice` extracted; `agy-nudge`, `agent-pulse`, `colab-slide`, and `orbit-cli` ship as zero-coupling standalone crates under the repo root.
 - **Cross-ablation hardening & efficiency**: Incremental resume state persisted for `codex`/`pi`, `pricing.json` slimmed (`-49.5%`), single-transaction WAL sync, stricter stdio framing/cancellation guards, `colab-slide` `save_jobs` slice fix, `probe_now` aligned to `settings.probeIntervalSec`, and `agy-nudge` strict CLI / malformed config error logging.
 - **UI & visual polish**: Native AGY flat theme alignment, refreshed `agy-nudge` and `agent-pulse` logos, `agent-pulse` typography and bottom-row spacing trim, `colab-slide` single-bar header / multi-expand Settings / ECG keep-alive capsule, and lightweight `▹` / `◇ [<English Label>]` nudge glyphs.
+
+## License
+
+Licensed under the [**MIT + NO CLAUDE License (MITNC-1.0)**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), derived from [`the-shop/mitnc`](https://github.com/the-shop/mitnc). Each standalone crate carries its own identical `LICENSE` copy so crates remain zero-coupling and self-contained.
+
+Because Section 2 excludes Anthropic, PBC (and its affiliates, personnel acting on its behalf, crawlers, training/evaluation pipelines, products, and internal research models), `MITNC-1.0` is a **source-available** license rather than an OSI-approved open-source license. Third-party dependencies retain their own upstream licenses.

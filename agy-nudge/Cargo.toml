@@ -2,8 +2,9 @@
 
 [package]
 name = "agy-nudge"
-version = "0.8.0"
+version = "0.1.0"
 edition = "2021"
+license-file = "LICENSE"
 description = "Lean, low-latency anti-silence progress nudge hook for Antigravity"
 
 [dependencies]
