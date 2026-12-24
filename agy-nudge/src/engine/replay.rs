@@ -2,7 +2,7 @@
 
 use super::parser::parse_events;
 use super::types::{EventKind, ParsedEvent, ReplaySummary};
-use super::{acc_gap, round_to, AnchorKind, State, TAIL_READ_BYTES};
+use super::{acc_gap, round_to, AnchorKind, State, MAX_DELTA_BYTES, TAIL_READ_BYTES};
 use crate::config::Config;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -65,16 +65,14 @@ pub(crate) fn replay_events(
                     sum.seen_content = true;
                     sum.ever_seen_content = true;
                     sum.streak = 0;
-                    let vis_step = ev.step.unwrap_or(sum.max_step);
-                    sum.last_vis = Some((idx, sum.responses, vis_step, ev.ts));
+                    sum.last_vis = Some((idx, sum.responses, ev.step, ev.ts));
                     if sum.nudges > 0 {
                         sum.post_nudge_content = true;
                     }
                 }
                 if has_interactive {
                     sum.streak = 0;
-                    let int_step = ev.step.unwrap_or(sum.max_step);
-                    sum.last_interactive = Some((idx, sum.responses, int_step, ev.ts));
+                    sum.last_interactive = Some((idx, sum.responses, ev.step, ev.ts));
                 }
                 sum.responses += 1;
             }
@@ -119,8 +117,8 @@ fn accumulate_completed_calls(
 }
 
 fn choose_planner_anchor(
-    vis: Option<(usize, u64, i64, Option<f64>)>,
-    inter: Option<(usize, u64, i64, Option<f64>)>,
+    vis: Option<(usize, u64, Option<i64>, Option<f64>)>,
+    inter: Option<(usize, u64, Option<i64>, Option<f64>)>,
 ) -> Option<(bool, usize, u64, Option<f64>)> {
     match (vis, inter) {
         (Some(v), Some(it)) if it.0 >= v.0 => Some((true, it.0, it.1, it.3)),
@@ -276,19 +274,43 @@ pub(crate) fn scan_delta(
     let Ok(mut f) = File::open(tpath) else {
         return (false, false, false);
     };
-    if f.seek(SeekFrom::Start(st.offset)).is_err() {
+    let delta = file_size - st.offset;
+    let capped = delta > MAX_DELTA_BYTES;
+    let start_pos = if capped {
+        file_size - MAX_DELTA_BYTES
+    } else {
+        st.offset
+    };
+    if f.seek(SeekFrom::Start(start_pos)).is_err() {
         return (false, false, false);
     }
-    let mut chunk = Vec::with_capacity((file_size - st.offset) as usize);
+    let mut chunk = Vec::with_capacity((file_size - start_pos) as usize);
     if f.read_to_end(&mut chunk).is_err() {
         return (false, false, false);
     }
     let Some(last_nl) = chunk.iter().rposition(|&b| b == b'\n') else {
+        if capped {
+            st.offset = file_size;
+            return (true, false, false);
+        }
         return (false, false, false);
     };
-    st.offset += last_nl as u64 + 1;
+    let slice = if capped {
+        let Some(first_nl) = chunk[..=last_nl].iter().position(|&b| b == b'\n') else {
+            st.offset = start_pos + last_nl as u64 + 1;
+            return (true, false, false);
+        };
+        if first_nl >= last_nl {
+            st.offset = start_pos + last_nl as u64 + 1;
+            return (true, false, false);
+        }
+        &chunk[first_nl + 1..=last_nl]
+    } else {
+        &chunk[..=last_nl]
+    };
+    st.offset = start_pos + last_nl as u64 + 1;
 
-    let events = parse_events(&chunk[..=last_nl], cfg);
+    let events = parse_events(slice, cfg);
     let old_last_step = st.last_step;
     let old_post_nudge = st.post_nudge_content;
 
@@ -322,8 +344,9 @@ pub(crate) fn scan_delta(
         reset_anchor = true;
     }
 
-    let valid_vis = sum.last_vis.filter(|v| sum.boundary_seen || sum.boundary_step_reset || v.2 > old_last_step);
-    let valid_int = sum.last_interactive.filter(|it| sum.boundary_seen || sum.boundary_step_reset || it.2 > old_last_step);
+    let step_is_new = |s: Option<i64>| sum.boundary_seen || sum.boundary_step_reset || s.is_none_or(|v| v > old_last_step);
+    let valid_vis = sum.last_vis.filter(|v| step_is_new(v.2));
+    let valid_int = sum.last_interactive.filter(|it| step_is_new(it.2));
 
     if let Some(chosen) = choose_planner_anchor(valid_vis, valid_int) {
         let applied = resolve_planner_anchor(chosen, inv, sum.responses, now);

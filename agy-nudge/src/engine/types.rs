@@ -5,7 +5,7 @@ use crate::config::Config;
 use crate::util::parse_iso_epoch;
 use serde::de::{DeserializeSeed, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
-use serde_json::Value;
+use std::borrow::Cow;
 use std::fmt;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -114,6 +114,32 @@ pub struct EventRecord {
     pub post_nudge: Option<u8>,
 }
 
+fn deserialize_lenient_u64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    struct LenientU64;
+    impl<'de> Visitor<'de> for LenientU64 {
+        type Value = Option<u64>;
+        fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+            f.write_str("non-negative integer")
+        }
+        fn visit_u64<E>(self, v: u64) -> Result<Self::Value, E> { Ok(Some(v)) }
+        fn visit_i64<E>(self, v: i64) -> Result<Self::Value, E> { Ok(u64::try_from(v).ok()) }
+        fn visit_f64<E>(self, _: f64) -> Result<Self::Value, E> { Ok(None) }
+        fn visit_bool<E>(self, _: bool) -> Result<Self::Value, E> { Ok(None) }
+        fn visit_str<E>(self, _: &str) -> Result<Self::Value, E> { Ok(None) }
+        fn visit_none<E>(self) -> Result<Self::Value, E> { Ok(None) }
+        fn visit_unit<E>(self) -> Result<Self::Value, E> { Ok(None) }
+        fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+            while seq.next_element::<IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+            Ok(None)
+        }
+    }
+    d.deserialize_any(LenientU64)
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct HookPayload {
     #[serde(rename = "conversationId")]
@@ -126,8 +152,8 @@ pub struct HookPayload {
     pub last_user_input: Option<String>,
     #[serde(rename = "modelName")]
     pub model_name: Option<String>,
-    #[serde(rename = "invocationNum")]
-    pub invocation_num: Option<Value>,
+    #[serde(default, rename = "invocationNum", deserialize_with = "deserialize_lenient_u64")]
+    pub invocation_num: Option<u64>,
 }
 
 macro_rules! ignore_other_json_types {
@@ -231,6 +257,64 @@ impl<'de> DeserializeSeed<'de> for InteractiveNameSeed<'_> {
     }
 }
 
+/// Zero-copy on unescaped slices, owned fallback when JSON escapes appear.
+struct StrToken<'de>(Cow<'de, str>);
+
+impl<'de> Deserialize<'de> for StrToken<'de> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct TokVisitor;
+        impl<'de> Visitor<'de> for TokVisitor {
+            type Value = StrToken<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("string")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(StrToken(Cow::Borrowed(v)))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(StrToken(Cow::Owned(v.to_owned())))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(StrToken(Cow::Owned(v)))
+            }
+        }
+        d.deserialize_str(TokVisitor)
+    }
+}
+
+struct OptStrToken<'de>(Option<Cow<'de, str>>);
+
+impl<'de> Deserialize<'de> for OptStrToken<'de> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct OptVisitor;
+        impl<'de> Visitor<'de> for OptVisitor {
+            type Value = OptStrToken<'de>;
+            fn expecting(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.write_str("optional string")
+            }
+            fn visit_borrowed_str<E>(self, v: &'de str) -> Result<Self::Value, E> {
+                Ok(OptStrToken(Some(Cow::Borrowed(v))))
+            }
+            fn visit_str<E>(self, v: &str) -> Result<Self::Value, E> {
+                Ok(OptStrToken(Some(Cow::Owned(v.to_owned()))))
+            }
+            fn visit_string<E>(self, v: String) -> Result<Self::Value, E> {
+                Ok(OptStrToken(Some(Cow::Owned(v))))
+            }
+            ignore_other_json_types!(OptStrToken(None));
+            fn visit_seq<A: SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+                while seq.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(OptStrToken(None))
+            }
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+                while map.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                Ok(OptStrToken(None))
+            }
+        }
+        d.deserialize_any(OptVisitor)
+    }
+}
+
 struct ToolCallHitSeed<'a>(&'a Config);
 
 impl<'de> DeserializeSeed<'de> for ToolCallHitSeed<'_> {
@@ -244,8 +328,8 @@ impl<'de> DeserializeSeed<'de> for ToolCallHitSeed<'_> {
             }
             fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<bool, A::Error> {
                 let mut hit = false;
-                while let Some(key) = map.next_key::<&str>()? {
-                    if !hit && key == "name" {
+                while let Some(key) = map.next_key::<StrToken<'de>>()? {
+                    if !hit && key.0.as_ref() == "name" {
                         hit = map.next_value_seed(InteractiveNameSeed(self.0))?;
                     } else {
                         let _ = map.next_value::<IgnoredAny>()?;
@@ -324,12 +408,12 @@ impl<'de> DeserializeSeed<'de> for RawTranscriptLineSeed<'_> {
                 let mut ts = None;
                 let mut content = ContentProbe::default();
                 let mut has_interactive = false;
-                while let Some(key) = map.next_key::<&str>()? {
-                    match key {
+                while let Some(key) = map.next_key::<StrToken<'de>>()? {
+                    match key.0.as_ref() {
                         "step_index" => step_index = map.next_value::<Option<i64>>()?,
                         "type" => {
                             seen_type = true;
-                            kind_tag = match map.next_value::<Option<&str>>()? {
+                            kind_tag = match map.next_value::<OptStrToken<'de>>()?.0.as_deref() {
                                 Some("USER_INPUT" | "CHECKPOINT") => 1,
                                 Some("SYSTEM_MESSAGE") => 2,
                                 Some("PLANNER_RESPONSE") => 3,
@@ -382,8 +466,8 @@ pub(crate) struct ReplaySummary {
     pub(crate) boundary_step_reset: bool,
     pub(crate) responses: u64,
     pub(crate) last_nudge: Option<(usize, u64, Option<f64>)>,
-    pub(crate) last_vis: Option<(usize, u64, i64, Option<f64>)>,
-    pub(crate) last_interactive: Option<(usize, u64, i64, Option<f64>)>,
+    pub(crate) last_vis: Option<(usize, u64, Option<i64>, Option<f64>)>,
+    pub(crate) last_interactive: Option<(usize, u64, Option<i64>, Option<f64>)>,
     pub(crate) planner_ts: Vec<(usize, Option<f64>)>,
     pub(crate) max_step: i64,
     pub(crate) nudges: u32,

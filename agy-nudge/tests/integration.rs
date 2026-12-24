@@ -82,7 +82,13 @@ impl Drop for Fixture {
 #[test]
 fn fail_open_on_malformed_inputs() {
     for bad in ["", "{broken", "[]", "{}", r#"{"invocationNum":-1}"#, r#"{"a":1} trailing"#] {
-        let mut child = Command::new(BIN).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+        let mut child = Command::new(BIN)
+            .env_remove("PLUGIN_DATA")
+            .env_remove("PLUGIN_ROOT")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
         child.stdin.take().unwrap().write_all(bad.as_bytes()).unwrap();
         let out = child.wait_with_output().unwrap();
         assert!(out.status.success());
@@ -306,6 +312,24 @@ fn cli_status_and_removed_subcommands() {
 
     let bench_out = Command::new(BIN).args(["bench"]).output().unwrap();
     assert_eq!(bench_out.status.code(), Some(2));
+
+    let bad_arg = Command::new(BIN).args(["status", "--bogus"]).output().unwrap();
+    assert_eq!(bad_arg.status.code(), Some(2));
+
+    let rev_json = Command::new(BIN).args(["--json", "status"]).env("PLUGIN_DATA", &fx.pd).env("PLUGIN_ROOT", &fx.root).output().unwrap();
+    assert!(rev_json.status.success());
+    let parsed_rev: Value = serde_json::from_slice(&rev_json.stdout).unwrap();
+    assert_eq!(parsed_rev["events"]["total"], 1);
+}
+
+#[test]
+fn invalid_settings_json_logs_error_and_fails_open() {
+    let fx = Fixture::new("bad-settings");
+    fs::write(fx.root.join("settings.json"), "{invalid json").unwrap();
+    fx.append_line(json!({"step_index":0,"type":"USER_INPUT","created_at":format!("{BASE_TS}00Z"),"content":"go"}));
+    assert_eq!(fx.run_hook(fx.payload("b1", 0, "go", "gemini-pro")), json!({}));
+    let err_log = fs::read_to_string(fx.pd.join("errors.log")).unwrap_or_default();
+    assert!(err_log.contains("invalid settings.json"), "expected settings parse warning: {err_log}");
 }
 
 #[test]

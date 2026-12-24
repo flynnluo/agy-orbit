@@ -133,7 +133,10 @@ fn apply_action(target: &mut String, val: Option<&Value>) {
     }
 }
 
-pub fn load_config(plugin_root: Option<&Path>, env_get: &dyn Fn(&str) -> Option<String>) -> Config {
+pub fn load_config_with_error(
+    plugin_root: Option<&Path>,
+    env_get: &dyn Fn(&str) -> Option<String>,
+) -> (Config, Option<String>) {
     let root_buf;
     let root = match plugin_root {
         Some(p) => p,
@@ -144,8 +147,11 @@ pub fn load_config(plugin_root: Option<&Path>, env_get: &dyn Fn(&str) -> Option<
     };
 
     let mut cfg = Config::default();
-    if let Ok(raw) = fs::read_to_string(root.join("settings.json")) {
-        if let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&raw) {
+    let mut err_msg = None;
+    let settings_path = root.join("settings.json");
+    match fs::read_to_string(&settings_path) {
+        Ok(raw) => match serde_json::from_str::<Value>(&raw) {
+            Ok(Value::Object(map)) => {
             if let Some(v) = map.get("calls_threshold").and_then(|v| parse_u64_val(v, 1)) {
                 cfg.calls_threshold = v;
             }
@@ -198,13 +204,24 @@ pub fn load_config(plugin_root: Option<&Path>, env_get: &dyn Fn(&str) -> Option<
             if let Some(s) = map.get("format").and_then(Value::as_str) {
                 cfg.format = s.trim().to_owned();
             }
-            if let Some(Value::Object(acts)) = map.get("actions") {
-                apply_action(&mut cfg.actions.strict1, acts.get("strict1"));
-                apply_action(&mut cfg.actions.strict2, acts.get("strict2"));
-                apply_action(&mut cfg.actions.soft1, acts.get("soft1"));
-                apply_action(&mut cfg.actions.soft2, acts.get("soft2"));
+                if let Some(Value::Object(acts)) = map.get("actions") {
+                    apply_action(&mut cfg.actions.strict1, acts.get("strict1"));
+                    apply_action(&mut cfg.actions.strict2, acts.get("strict2"));
+                    apply_action(&mut cfg.actions.soft1, acts.get("soft1"));
+                    apply_action(&mut cfg.actions.soft2, acts.get("soft2"));
+                }
             }
+            Ok(_) => {
+                err_msg = Some(format!("settings.json must be a JSON object: {}", settings_path.display()));
+            }
+            Err(err) => {
+                err_msg = Some(format!("invalid settings.json ({}): {err}", settings_path.display()));
+            }
+        },
+        Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+            err_msg = Some(format!("failed to read settings.json ({}): {err}", settings_path.display()));
         }
+        Err(_) => {}
     }
 
     if let Some(v) = env_get("AGY_NUDGE_CALLS").and_then(|s| parse_u64_str(&s, 1)) {
@@ -222,7 +239,12 @@ pub fn load_config(plugin_root: Option<&Path>, env_get: &dyn Fn(&str) -> Option<
     if let Some(mode) = env_get("AGY_NUDGE_SKIP_EMPTY").and_then(|s| SkipEmptyMode::parse(&s)) {
         cfg.skip_empty = mode;
     }
-    cfg
+    (cfg, err_msg)
+}
+
+#[cfg(test)]
+pub fn load_config(plugin_root: Option<&Path>, env_get: &dyn Fn(&str) -> Option<String>) -> Config {
+    load_config_with_error(plugin_root, env_get).0
 }
 
 #[cfg(test)]

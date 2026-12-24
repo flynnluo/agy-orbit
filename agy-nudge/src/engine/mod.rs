@@ -5,7 +5,8 @@ mod replay;
 mod render;
 mod types;
 
-pub use types::{AnchorKind, DataBackend, EventRecord, HookPayload, State};
+pub use types::{EventRecord, HookPayload, State};
+use types::{AnchorKind, DataBackend};
 use replay::{rebuild_from_tail, scan_delta};
 use render::render_nudge;
 #[cfg(test)]
@@ -15,18 +16,20 @@ use parser::{is_irrelevant_type_prefix, parse_events};
 #[cfg(test)]
 use types::EventKind;
 
-use crate::config::{load_config, SkipEmptyMode};
+use crate::config::{load_config_with_error, SkipEmptyMode};
 use crate::util::{append_rotated, atomic_write, fnv1a_hex, now_epoch, resolve_transcript, safe_id};
 use serde_json::{json, Value};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Instant, UNIX_EPOCH};
 
-pub const MARKER_PREFIX: &str = "[agy-nudge";
+pub(crate) const MARKER_PREFIX: &str = "[agy-nudge]\nlevel:";
 pub const SCHEMA_VERSION: u8 = 2;
-pub const TAIL_READ_BYTES: u64 = 131_072;
-pub const ERROR_MAX_BYTES: u64 = 524_288;
-pub const PRUNE_INTERVAL_SEC: f64 = 86_400.0;
+pub(crate) const TAIL_READ_BYTES: u64 = 131_072;
+pub(crate) const MAX_DELTA_BYTES: u64 = 2_097_152;
+const ERROR_MAX_BYTES: u64 = 524_288;
+const PRUNE_INTERVAL_SEC: f64 = 86_400.0;
+const TMP_ORPHAN_MAX_AGE_SEC: f64 = 3_600.0;
 
 
 pub(crate) fn round_to(val: f64, places: i32) -> f64 {
@@ -39,13 +42,6 @@ pub(crate) fn acc_gap(prev_ts: f64, ts: f64, gap_cap: f64) -> f64 {
         (ts - prev_ts).min(gap_cap)
     } else {
         0.0
-    }
-}
-
-fn parse_non_neg_inv(val: Option<&Value>) -> Option<u64> {
-    match val {
-        Some(Value::Number(n)) => n.as_u64(),
-        _ => None,
     }
 }
 
@@ -87,7 +83,7 @@ pub fn log_error(data_dir: Option<&Path>, msg: &str) {
     append_rotated(&base.join("errors.log"), entry.as_bytes(), ERROR_MAX_BYTES);
 }
 
-fn load_state(path: &Path) -> Option<State> {
+pub(crate) fn load_state(path: &Path) -> Option<State> {
     let raw = fs::read(path).ok()?;
     let st: State = serde_json::from_slice(&raw).ok()?;
     (st.v == SCHEMA_VERSION).then_some(st)
@@ -105,22 +101,32 @@ fn maybe_prune(data_dir: &Path, retention_days: u64, now: f64, backend: DataBack
     }
     let marker = data_dir.join(".last_prune");
     if let Ok(meta) = fs::metadata(&marker) {
-        if let Ok(elapsed) = meta.modified().and_then(|m| m.elapsed().map_err(|_| std::io::Error::other("skew"))) {
-            if elapsed.as_secs_f64() < PRUNE_INTERVAL_SEC {
-                return;
+        if let Ok(mtime) = meta.modified() {
+            match mtime.elapsed() {
+                Ok(elapsed) if elapsed.as_secs_f64() < PRUNE_INTERVAL_SEC => return,
+                // Clock skew moved mtime into the future: skip rather than pruning early.
+                Err(_) => return,
+                _ => {}
             }
         }
     }
     let cutoff = now - retention_days as f64 * 86_400.0;
+    let tmp_cutoff = now - TMP_ORPHAN_MAX_AGE_SEC;
     if let Ok(entries) = fs::read_dir(data_dir.join("state")) {
         for ent in entries.flatten() {
             let p = ent.path();
-            if p == skip_path || p.extension().and_then(|e| e.to_str()) != Some("json") {
+            if p == skip_path {
                 continue;
             }
+            let ext = p.extension().and_then(|e| e.to_str());
+            let item_cutoff = match ext {
+                Some("json") => cutoff,
+                Some("tmp") => tmp_cutoff,
+                _ => continue,
+            };
             if let Ok(mtime) = ent.metadata().and_then(|m| m.modified()) {
                 let secs = mtime.duration_since(UNIX_EPOCH).map(|d| d.as_secs_f64()).unwrap_or(now);
-                if secs < cutoff {
+                if secs < item_cutoff {
                     let _ = fs::remove_file(&p);
                 }
             }
@@ -138,17 +144,41 @@ pub fn run(
     home: Option<&Path>,
 ) -> (Value, EventRecord) {
     let t0 = Instant::now();
-    let cfg = load_config(plugin_root, env_get);
-
-    let inv_opt = parse_non_neg_inv(payload.invocation_num.as_ref());
+    let inv_opt = payload.invocation_num;
     let cid = payload.conversation_id.as_deref().unwrap_or("");
     let model = payload.model_name.as_deref().unwrap_or("").to_owned();
-    let last_ui = payload.last_user_input.as_deref().unwrap_or("");
-    let has_ui = !last_ui.trim().is_empty();
-    let uhash = fnv1a_hex(last_ui);
-
-    let (data_dir, backend) = resolve_data_dir(payload, env_get);
+    let last_ui = payload.last_user_input.as_deref().unwrap_or("").trim();
+    let has_ui = !last_ui.is_empty();
     let safe_cid = if cid.is_empty() { String::new() } else { safe_id(cid) };
+    let cid_short = &safe_cid[..safe_cid.len().min(12)];
+
+    let Some(inv) = inv_opt else {
+        let rec = EventRecord {
+            v: SCHEMA_VERSION,
+            ts: round_to(now, 3),
+            cid: cid_short.to_owned(),
+            inv: -1,
+            ms: round_to(t0.elapsed().as_secs_f64() * 1000.0, 2),
+            act: "bad_inv".to_owned(),
+            has_ui: u8::from(has_ui),
+            model,
+            calls: 0,
+            sec: 0.0,
+            n: 0,
+            mode: None,
+            anchor: None,
+            rebuilt: None,
+            post_nudge: None,
+        };
+        return (json!({}), rec);
+    };
+
+    let (cfg, cfg_err) = load_config_with_error(plugin_root, env_get);
+    let uhash = fnv1a_hex(last_ui);
+    let (data_dir, backend) = resolve_data_dir(payload, env_get);
+    if let Some(err) = &cfg_err {
+        log_error(data_dir.as_deref(), err);
+    }
     let state_path = data_dir
         .as_ref()
         .filter(|_| !safe_cid.is_empty())
@@ -159,8 +189,8 @@ pub fn run(
         let rec = EventRecord {
             v: SCHEMA_VERSION,
             ts: round_to(now, 3),
-            cid: safe_cid.chars().take(12).collect(),
-            inv: inv_opt.map(|i| i as i64).unwrap_or(-1),
+            cid: cid_short.to_owned(),
+            inv: i64::try_from(inv).unwrap_or(i64::MAX),
             ms: round_to(t0.elapsed().as_secs_f64() * 1000.0, 2),
             act: act.to_owned(),
             has_ui: u8::from(has_ui),
@@ -181,9 +211,6 @@ pub fn run(
         (out, rec)
     };
 
-    let Some(inv) = inv_opt else {
-        return finish(json!({}), "bad_inv", 0, 0.0, 0, None, None, false, false, false);
-    };
     let max_n = cfg.max_nudges_per_turn;
     if max_n == 0 {
         return finish(json!({}), "disabled", 0, 0.0, 0, None, None, false, false, false);
@@ -224,7 +251,7 @@ pub fn run(
 
     if same_turn && has_ui {
         if let Some(st) = prev.as_ref() {
-            if st.nudges >= max_n && (st.post_nudge_content || inv > st.anchor_inv + 2) {
+            if st.nudges >= max_n && (st.post_nudge_content || inv > st.anchor_inv.saturating_add(2)) {
                 return finish(json!({}), "cap_fast", 0, 0.0, st.nudges, None, None, false, false, true);
             }
         }
@@ -403,7 +430,7 @@ mod tests {
                 transcript_path: Some(self.log.display().to_string()),
                 last_user_input: Some("run".to_owned()),
                 model_name: Some("gemini-pro".to_owned()),
-                invocation_num: Some(json!(inv)),
+                invocation_num: Some(inv),
             };
             run(&payload, now, &env, Some(&self.tmp), Some(&self.tmp))
         }
@@ -562,6 +589,33 @@ mod tests {
         assert!(!is_irrelevant_type_prefix(br#"{"arr":[1,2],"type":"GENERIC"}"#));
         assert!(!is_irrelevant_type_prefix(br#"{"step_index":1,"type":"GENE"#));
         assert!(!is_irrelevant_type_prefix(br#"{"step_index":1,"type":"GEN\u0045RIC"}"#));
+    }
+
+    #[test]
+    fn marker_prefix_ignores_prose_and_parses_escaped_keys() {
+        let cfg = Config::default();
+        let prose = br#"{"type":"SYSTEM_MESSAGE","content":"Run [agy-nudge status] to check","step_index":1}"#;
+        assert!(parse_events(prose, &cfg).is_empty());
+
+        let escaped = br#"{"\u0074ype":"PLANNER_RESPONSE","content":"hi","step_index":2}"#;
+        let evs = parse_events(escaped, &cfg);
+        assert_eq!(evs.len(), 1);
+        assert!(matches!(evs[0].kind, EventKind::Planner { has_content: true, has_interactive: false }));
+    }
+
+    #[test]
+    fn maybe_prune_cleans_stale_json_and_tmp_orphans() {
+        let sim = Sim::new("prune-tmp");
+        let state_dir = sim.pd.join("state");
+        fs::create_dir_all(&state_dir).unwrap();
+        let old_tmp = state_dir.join(".old.json.1.2.tmp");
+        fs::write(&old_tmp, b"partial").unwrap();
+        let skip = state_dir.join("keep.json");
+        fs::write(&skip, b"{}").unwrap();
+        // Passing a future `now` simulates aged mtimes without platform-specific utime syscalls.
+        maybe_prune(&sim.pd, 7, now_epoch() + 7_200.0, DataBackend::PluginData, &skip);
+        assert!(!old_tmp.exists(), "stale .tmp orphan should be pruned");
+        assert!(skip.exists(), "skip_path should stay intact");
     }
 
     #[test]

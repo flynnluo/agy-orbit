@@ -346,3 +346,39 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parse_iso_epoch_handles_offsets_leap_and_invalid() {
+        let z = parse_iso_epoch("2024-02-29T12:00:00.5Z").unwrap();
+        let off = parse_iso_epoch("2024-02-29T20:00:00.5+08:00").unwrap();
+        let off_compact = parse_iso_epoch("2024-02-29T07:00:00.5-0500").unwrap();
+        assert!((z - off).abs() < 1e-6);
+        assert!((z - off_compact).abs() < 1e-6);
+        assert!(parse_iso_epoch("2025-02-29T00:00:00Z").is_none());
+        assert!(parse_iso_epoch("2024-13-01T00:00:00Z").is_none());
+        assert!(parse_iso_epoch("2024-01-01T25:00:00Z").is_none());
+    }
+
+    #[test]
+    fn safe_id_and_rotated_append_and_atomic_write() {
+        assert_eq!(safe_id("abc_123-XYZ"), "abc_123-XYZ");
+        assert_eq!(safe_id("../escape").len(), 16);
+        assert_eq!(safe_id(&"a".repeat(129)).len(), 16);
+
+        let dir = std::env::temp_dir().join(format!("agy-nudge-util-{}-{}", std::process::id(), now_nanos()));
+        let log = dir.join("events.jsonl");
+        append_rotated(&log, b"12345678\n", 10);
+        append_rotated(&log, b"abcdef\n", 10);
+        assert_eq!(fs::read(dir.join("events.jsonl.1")).unwrap(), b"12345678\n");
+        assert_eq!(fs::read(&log).unwrap(), b"abcdef\n");
+
+        let st = dir.join("state/s.json");
+        atomic_write(&st, b"{}").unwrap();
+        assert_eq!(fs::read(&st).unwrap(), b"{}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+}

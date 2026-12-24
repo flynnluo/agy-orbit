@@ -1,7 +1,7 @@
 //! Structured per-line status CLI for agy-nudge (supports --json).
 
-use crate::config::{load_config, Config};
-use crate::engine::{EventRecord, State, SCHEMA_VERSION};
+use crate::config::{load_config_with_error, Config};
+use crate::engine::{load_state, round_to, EventRecord, SCHEMA_VERSION};
 use crate::util::{default_plugin_data, proc_env};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -25,10 +25,6 @@ fn pct_str(num: u64, den: u64) -> String {
     } else {
         format!("{:.1}%", (num as f64 * 100.0) / den as f64)
     }
-}
-
-fn round2(v: f64) -> f64 {
-    (v * 100.0).round() / 100.0
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -137,9 +133,9 @@ fn collect_status(data_dir: &Path, cfg: Config) -> StatusReport {
     }
 
     ms_vals.sort_by(f64::total_cmp);
-    ev.latency_p50_ms = round2(percentile(&ms_vals, 0.50));
-    ev.latency_p95_ms = round2(percentile(&ms_vals, 0.95));
-    ev.latency_max_ms = round2(ms_vals.last().copied().unwrap_or(0.0));
+    ev.latency_p50_ms = round_to(percentile(&ms_vals, 0.50), 2);
+    ev.latency_p95_ms = round_to(percentile(&ms_vals, 0.95), 2);
+    ev.latency_max_ms = round_to(ms_vals.last().copied().unwrap_or(0.0), 2);
 
     let mut active = ActiveStats::default();
     if let Ok(entries) = fs::read_dir(data_dir.join("state")) {
@@ -148,15 +144,9 @@ fn collect_status(data_dir: &Path, cfg: Config) -> StatusReport {
             if p.extension().and_then(|e| e.to_str()) != Some("json") {
                 continue;
             }
-            let Ok(raw) = fs::read(&p) else {
+            let Some(st) = load_state(&p) else {
                 continue;
             };
-            let Ok(st) = serde_json::from_slice::<State>(&raw) else {
-                continue;
-            };
-            if st.v != SCHEMA_VERSION {
-                continue;
-            }
             active.total += 1;
             if st.ever_had_ui {
                 active.ever_had_ui += 1;
@@ -169,15 +159,16 @@ fn collect_status(data_dir: &Path, cfg: Config) -> StatusReport {
         }
     }
 
-    let errors = File::open(data_dir.join("errors.log"))
-        .map(|f| {
-            BufReader::new(f)
+    let mut errors = 0u64;
+    for name in ["errors.log.1", "errors.log"] {
+        if let Ok(f) = File::open(data_dir.join(name)) {
+            errors += BufReader::new(f)
                 .lines()
                 .map_while(Result::ok)
                 .filter(|l| l.starts_with("--- "))
-                .count() as u64
-        })
-        .unwrap_or(0);
+                .count() as u64;
+        }
+    }
 
     let last_prune_hours = fs::metadata(data_dir.join(".last_prune"))
         .ok()
@@ -197,7 +188,12 @@ fn collect_status(data_dir: &Path, cfg: Config) -> StatusReport {
 }
 
 pub fn status_main(as_json: bool) -> i32 {
-    let cfg = load_config(None, &proc_env);
+    let (cfg, cfg_err) = load_config_with_error(None, &proc_env);
+    if !as_json {
+        if let Some(err) = &cfg_err {
+            eprintln!("warning: {err}");
+        }
+    }
     let rep = collect_status(&default_plugin_data("agy-nudge", &proc_env), cfg);
     if as_json {
         println!(
@@ -315,7 +311,7 @@ mod tests {
             transcript_path: Some(log.display().to_string()),
             last_user_input: Some("go".to_owned()),
             model_name: Some("gemini-pro".to_owned()),
-            invocation_num: Some(json!(0)),
+            invocation_num: Some(0),
         };
         let _ = run(&p, 1_800_000_000.0, &env, Some(&tmp), Some(&tmp));
         let rep = collect_status(&pd, Config::default());

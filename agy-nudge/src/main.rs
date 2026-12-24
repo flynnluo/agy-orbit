@@ -34,26 +34,38 @@ fn hook_main() -> i32 {
     0
 }
 
-fn print_usage() {
-    println!("usage: agy-nudge [status] [--json]");
+fn print_usage(to_stderr: bool) {
+    if to_stderr {
+        eprintln!("usage: agy-nudge [status] [--json]");
+    } else {
+        println!("usage: agy-nudge [status] [--json]");
+    }
 }
 
 fn main() {
-    let mut args = std::env::args().skip(1);
-    let Some(first) = args.next() else {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.is_empty() {
         std::process::exit(hook_main());
-    };
-    let as_json = args.any(|a| a == "--json");
-    let code = match first.as_str() {
-        "status" | "--status" => cli::status_main(as_json),
-        "help" | "--help" | "-h" => {
-            print_usage();
-            0
+    }
+    if matches!(args[0].as_str(), "help" | "--help" | "-h") && args.len() == 1 {
+        print_usage(false);
+        std::process::exit(0);
+    }
+    let mut want_status = false;
+    let mut as_json = false;
+    for arg in &args {
+        match arg.as_str() {
+            "status" | "--status" if !want_status => want_status = true,
+            "--json" if !as_json => as_json = true,
+            _ => {
+                print_usage(true);
+                std::process::exit(2);
+            }
         }
-        _ => {
-            print_usage();
-            2
-        }
-    };
-    std::process::exit(code);
+    }
+    if !want_status {
+        print_usage(true);
+        std::process::exit(2);
+    }
+    std::process::exit(cli::status_main(as_json));
 }
