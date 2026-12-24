@@ -7,11 +7,62 @@ use std::collections::HashMap;
 use std::io::{self, Read, Write};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, Weak};
-use std::thread::{self, JoinHandle};
+use std::thread;
+use std::time::{Duration, Instant};
 
 pub const MAX_HEADER_BYTES: usize = 16 * 1024;
 pub const MAX_CONTENT_LENGTH: usize = 16 * 1024 * 1024;
 pub const MAX_BUFFER_BYTES: usize = 32 * 1024 * 1024;
+pub const MAX_IN_FLIGHT_REQUESTS: usize = 32;
+pub const SHUTDOWN_DRAIN_TIMEOUT: Duration = Duration::from_millis(1_500);
+const SERVER_BUSY_CODE: i32 = -32000;
+
+struct ActiveGuard {
+    key: Option<String>,
+    in_flight: Arc<Mutex<HashMap<String, CancelToken>>>,
+    drain: Arc<(Mutex<usize>, Condvar)>,
+}
+
+impl Drop for ActiveGuard {
+    fn drop(&mut self) {
+        if let Some(k) = self.key.take() {
+            if let Ok(mut guard) = self.in_flight.lock() {
+                guard.remove(&k);
+            }
+        }
+        let (lock, cv) = &*self.drain;
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        if *active == 0 {
+            cv.notify_all();
+        }
+    }
+}
+
+fn cancel_and_drain(
+    in_flight: &Arc<Mutex<HashMap<String, CancelToken>>>,
+    drain: &Arc<(Mutex<usize>, Condvar)>,
+    timeout: Duration,
+) {
+    if let Ok(guard) = in_flight.lock() {
+        for tok in guard.values() {
+            tok.cancel();
+        }
+    }
+    let (lock, cv) = &**drain;
+    let deadline = Instant::now() + timeout;
+    let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+    while *active > 0 {
+        let Some(rem) = deadline.checked_duration_since(Instant::now()) else {
+            break;
+        };
+        let (guard, wait_res) = cv.wait_timeout(active, rem).unwrap_or_else(|e| e.into_inner());
+        active = guard;
+        if wait_res.timed_out() {
+            break;
+        }
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FramingMode {
@@ -314,13 +365,15 @@ fn send_reply<W: Write + Send + 'static>(
     emit_json(out, None, &envelope);
 }
 
+#[allow(clippy::too_many_arguments)]
 fn dispatch_raw<W, F>(
     raw: &[u8],
     mode: FramingMode,
     handler: &Arc<F>,
     out: &Arc<Mutex<(W, FramingMode)>>,
     in_flight: &Arc<Mutex<HashMap<String, CancelToken>>>,
-    handles: &mut Vec<JoinHandle<()>>,
+    drain: &Arc<(Mutex<usize>, Condvar)>,
+    max_in_flight: usize,
 ) where
     W: Write + Send + 'static,
     F: Fn(JsonRpcRequest, RequestContext) -> Result<Value, RpcError> + Send + Sync + 'static,
@@ -380,13 +433,29 @@ fn dispatch_raw<W, F>(
     let is_notification = !has_id;
     let cancel = CancelToken::default();
 
-    // Reap completed handles opportunistically to keep Vec bounded on long-lived servers.
-    handles.retain(|h| !h.is_finished());
-
     if is_inline_control_method(&req.method) {
         let response = handler(req, RequestContext { cancel });
         send_reply(out, is_notification, raw_id, response);
         return;
+    }
+
+    {
+        let (lock, _) = &**drain;
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        if *active >= max_in_flight {
+            drop(active);
+            send_reply(
+                out,
+                is_notification,
+                raw_id,
+                Err(RpcError::new(
+                    SERVER_BUSY_CODE,
+                    format!("Server busy: reached max concurrent requests ({max_in_flight})"),
+                )),
+            );
+            return;
+        }
+        *active += 1;
     }
 
     let key = raw_id.as_ref().and_then(id_key);
@@ -399,22 +468,42 @@ fn dispatch_raw<W, F>(
     let handler_ref = Arc::clone(handler);
     let out_ref = Arc::clone(out);
     let in_flight_ref = Arc::clone(in_flight);
-    let key_clone = key;
+    let drain_ref = Arc::clone(drain);
 
-    let handle = thread::spawn(move || {
+    let spawn_res = thread::Builder::new().spawn(move || {
+        let _guard = ActiveGuard {
+            key,
+            in_flight: in_flight_ref,
+            drain: drain_ref,
+        };
         let response = handler_ref(req, RequestContext { cancel });
         send_reply(&out_ref, is_notification, raw_id, response);
-        if let Some(k) = key_clone {
-            if let Ok(mut guard) = in_flight_ref.lock() {
-                guard.remove(&k);
-            }
-        }
     });
-    handles.push(handle);
+    if let Err(err) = spawn_res {
+        let (lock, cv) = &**drain;
+        let mut active = lock.lock().unwrap_or_else(|e| e.into_inner());
+        *active = active.saturating_sub(1);
+        if *active == 0 {
+            cv.notify_all();
+        }
+        drop(active);
+        send_reply(
+            out,
+            is_notification,
+            None,
+            Err(RpcError::internal(format!("Failed to spawn request handler: {err}"))),
+        );
+    }
 }
 
-/// Serve JSON-RPC 2.0 requests over arbitrary `Read` / `Write` streams until EOF.
-pub fn serve_io<R, W, F>(mut reader: R, writer: W, handler: F) -> io::Result<()>
+/// Serve JSON-RPC 2.0 requests over arbitrary `Read` / `Write` streams until EOF with custom limits.
+pub fn serve_io_with_limits<R, W, F>(
+    mut reader: R,
+    writer: W,
+    max_in_flight: usize,
+    drain_timeout: Duration,
+    handler: F,
+) -> io::Result<()>
 where
     R: Read,
     W: Write + Send + 'static,
@@ -423,9 +512,10 @@ where
     let handler = Arc::new(handler);
     let out = Arc::new(Mutex::new((writer, FramingMode::Newline)));
     let in_flight: Arc<Mutex<HashMap<String, CancelToken>>> = Arc::new(Mutex::new(HashMap::new()));
-    let mut handles: Vec<JoinHandle<()>> = Vec::new();
+    let drain: Arc<(Mutex<usize>, Condvar)> = Arc::new((Mutex::new(0), Condvar::new()));
     let mut buffer: Vec<u8> = Vec::new();
     let mut chunk = [0u8; 8192];
+    let cap = max_in_flight.max(1);
 
     loop {
         match reader.read(&mut chunk) {
@@ -435,7 +525,7 @@ where
                 loop {
                     match next_frame(&mut buffer, &out) {
                         FrameParse::Message(mode, raw) => {
-                            dispatch_raw(&raw, mode, &handler, &out, &in_flight, &mut handles);
+                            dispatch_raw(&raw, mode, &handler, &out, &in_flight, &drain, cap);
                         }
                         FrameParse::Skip => continue,
                         FrameParse::NeedMore => break,
@@ -444,28 +534,24 @@ where
             }
             Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
             Err(e) => {
-                if let Ok(guard) = in_flight.lock() {
-                    for tok in guard.values() {
-                        tok.cancel();
-                    }
-                }
-                for h in handles {
-                    let _ = h.join();
-                }
+                cancel_and_drain(&in_flight, &drain, drain_timeout);
                 return Err(e);
             }
         }
     }
 
-    if let Ok(guard) = in_flight.lock() {
-        for tok in guard.values() {
-            tok.cancel();
-        }
-    }
-    for h in handles {
-        let _ = h.join();
-    }
+    cancel_and_drain(&in_flight, &drain, drain_timeout);
     Ok(())
+}
+
+/// Serve JSON-RPC 2.0 requests over arbitrary `Read` / `Write` streams until EOF.
+pub fn serve_io<R, W, F>(reader: R, writer: W, handler: F) -> io::Result<()>
+where
+    R: Read,
+    W: Write + Send + 'static,
+    F: Fn(JsonRpcRequest, RequestContext) -> Result<Value, RpcError> + Send + Sync + 'static,
+{
+    serve_io_with_limits(reader, writer, MAX_IN_FLIGHT_REQUESTS, SHUTDOWN_DRAIN_TIMEOUT, handler)
 }
 
 /// Serve JSON-RPC 2.0 requests on stdin/stdout.
@@ -622,5 +708,84 @@ mod tests {
         let resp: Value = serde_json::from_str(text.trim()).unwrap();
         assert_eq!(resp["id"], 42);
         assert_eq!(resp["result"]["cancelled"], true);
+    }
+
+    #[test]
+    fn enforces_max_in_flight_limit() {
+        struct TwoReqReader {
+            step: u8,
+            started_rx: mpsc::Receiver<()>,
+            release_tx: mpsc::Sender<()>,
+        }
+        impl Read for TwoReqReader {
+            fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+                let line: &[u8] = match self.step {
+                    0 => {
+                        self.step = 1;
+                        br#"{"jsonrpc":"2.0","id":1,"method":"slow"}"#
+                    }
+                    1 => {
+                        self.step = 2;
+                        let _ = self.started_rx.recv_timeout(Duration::from_secs(2));
+                        br#"{"jsonrpc":"2.0","id":2,"method":"slow"}"#
+                    }
+                    2 => {
+                        self.step = 3;
+                        let _ = self.release_tx.send(());
+                        return Ok(0);
+                    }
+                    _ => return Ok(0),
+                };
+                buf[..line.len()].copy_from_slice(line);
+                buf[line.len()] = b'\n';
+                Ok(line.len() + 1)
+            }
+        }
+
+        let (started_tx, started_rx) = mpsc::channel();
+        let (release_tx, release_rx) = mpsc::channel();
+        let release_rx = Arc::new(Mutex::new(release_rx));
+        let out = SharedWriter::default();
+        serve_io_with_limits(
+            TwoReqReader { step: 0, started_rx, release_tx },
+            out.clone(),
+            1,
+            Duration::from_secs(2),
+            move |req, _| {
+                if req.id == Some(json!(1)) {
+                    let _ = started_tx.send(());
+                    let _ = release_rx.lock().unwrap().recv_timeout(Duration::from_secs(2));
+                }
+                Ok(json!({"ok": true}))
+            },
+        )
+        .unwrap();
+        let text = out.into_string();
+        let resps: Vec<Value> = text.lines().map(|l| serde_json::from_str(l).unwrap()).collect();
+        let busy = resps.iter().find(|r| r["id"] == 2).unwrap();
+        assert_eq!(busy["error"]["code"], SERVER_BUSY_CODE);
+        let ok = resps.iter().find(|r| r["id"] == 1).unwrap();
+        assert_eq!(ok["result"]["ok"], true);
+    }
+
+    #[test]
+    fn eof_drain_times_out_for_hung_handler() {
+        let input = br#"{"jsonrpc":"2.0","id":99,"method":"hang"}"#.to_vec();
+        let mut raw = input;
+        raw.push(b'\n');
+        let start = Instant::now();
+        let out = SharedWriter::default();
+        serve_io_with_limits(
+            Cursor::new(raw),
+            out,
+            4,
+            Duration::from_millis(60),
+            |_, _| {
+                thread::sleep(Duration::from_millis(500));
+                Ok(json!({"done": true}))
+            },
+        )
+        .unwrap();
+        assert!(start.elapsed() < Duration::from_millis(350));
     }
 }
