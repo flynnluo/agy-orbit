@@ -1,0 +1,216 @@
+import { signal } from "@preact/signals";
+import { render, type ComponentChildren, type JSX } from "preact";
+import { useEffect, useLayoutEffect, useRef, useState } from "preact/hooks";
+
+export interface ButtonProps extends Omit<JSX.HTMLAttributes<HTMLButtonElement>, "size"> {
+  variant?: "ghost" | "subtle" | "primary" | "danger";
+  size?: "xs" | "sm" | "md";
+  tone?: "danger" | "warn";
+  active?: boolean;
+  iconOnly?: boolean;
+  disabled?: boolean;
+  type?: "button" | "submit" | "reset";
+  children?: ComponentChildren;
+}
+
+export function Button({ variant = "subtle", size = "md", tone, active = false, iconOnly = false, class: className, type = "button", children, ...rest }: ButtonProps) {
+  const cls = [
+    "orbit-btn",
+    `orbit-btn--${variant}`,
+    size === "sm" ? "orbit-btn--sm" : size === "xs" ? "orbit-btn--xs" : "",
+    tone ? `is-${tone}` : "",
+    active ? "is-active" : "",
+    iconOnly ? "orbit-btn--icon" : "",
+    className ?? "",
+  ].filter(Boolean).join(" ");
+  return <button type={type} class={cls} {...rest}>{children}</button>;
+}
+
+export function Skeleton({ width = "100%", height = "12px", radius, class: className }: { width?: string; height?: string; radius?: string; class?: string }) {
+  return <div class={["orbit-skeleton", className ?? ""].filter(Boolean).join(" ")} aria-hidden="true" style={{ width, height, borderRadius: radius }} />;
+}
+
+const POP_EXIT_MS = 110;
+export function Popover({ open, onOpenChange, trigger, align = "start", class: className, children }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: ComponentChildren; align?: "start" | "end"; class?: string; children: ComponentChildren }) {
+  const anchorRef = useRef<HTMLDivElement>(null);
+  const panelRef = useRef<HTMLDivElement>(null);
+  const hostRef = useRef<HTMLDivElement | null>(null);
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) { setRendered(true); setClosing(false); return; }
+    if (!rendered) return;
+    setClosing(true);
+    const t = window.setTimeout(() => { setRendered(false); setClosing(false); }, POP_EXIT_MS);
+    return () => window.clearTimeout(t);
+  }, [open, rendered]);
+
+  const place = () => {
+    const a = anchorRef.current;
+    const p = panelRef.current;
+    if (!a || !p) return;
+    const ar = a.getBoundingClientRect();
+    const pr = p.getBoundingClientRect();
+    const pad = 8;
+    const flip = window.innerHeight - ar.bottom - pad < pr.height + 6 && ar.top - pad > window.innerHeight - ar.bottom - pad;
+    const top = flip ? Math.max(pad, ar.top - pr.height - 6) : Math.min(ar.bottom + 6, Math.max(pad, window.innerHeight - pr.height - pad));
+    const left = Math.max(pad, Math.min(align === "end" ? ar.right - pr.width : ar.left, Math.max(pad, window.innerWidth - pr.width - pad)));
+    p.style.top = `${Math.round(top)}px`;
+    p.style.left = `${Math.round(left)}px`;
+    p.style.transformOrigin = `${flip ? "bottom" : "top"} ${align === "end" ? "right" : "left"}`;
+  };
+
+  useLayoutEffect(() => {
+    if (!rendered) {
+      if (hostRef.current) { render(null, hostRef.current); hostRef.current.remove(); hostRef.current = null; }
+      return;
+    }
+    let host = hostRef.current;
+    if (!host) { host = document.createElement("div"); document.body.appendChild(host); hostRef.current = host; }
+    render(
+      <div ref={panelRef} class={["orbit-popover", closing ? "orbit-popover--closing" : "", className ?? ""].filter(Boolean).join(" ")} role="dialog" style={{ visibility: "hidden" }}>
+        {children}
+      </div>,
+      host,
+    );
+    place();
+    if (panelRef.current) panelRef.current.style.visibility = "visible";
+  });
+
+  useEffect(() => () => { if (hostRef.current) { render(null, hostRef.current); hostRef.current.remove(); hostRef.current = null; } }, []);
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (ev: MouseEvent) => { const t = ev.target as Node; if (anchorRef.current?.contains(t) || panelRef.current?.contains(t)) return; onOpenChange(false); };
+    const onKey = (ev: KeyboardEvent) => { if (ev.key === "Escape") onOpenChange(false); };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => { document.removeEventListener("mousedown", onDown); document.removeEventListener("keydown", onKey); window.removeEventListener("resize", place); window.removeEventListener("scroll", place, true); };
+  }, [open, onOpenChange, align]);
+
+  return <div ref={anchorRef} class="orbit-popover-anchor">{trigger}</div>;
+}
+
+export interface SelectOption<T extends string = string> { value: T; label: string; }
+
+export function CustomSelect<T extends string = string>({ options, value, onChange, ariaLabel = "Select option", align = "start" }: { options: ReadonlyArray<SelectOption<T>>; value: T; onChange: (v: T) => void; ariaLabel?: string; align?: "start" | "end" }) {
+  const [open, setOpen] = useState(false);
+  const current = options.find((o) => o.value === value);
+  return (
+    <Popover
+      open={open}
+      onOpenChange={setOpen}
+      align={align}
+      class="orbit-select-menu"
+      trigger={
+        <button type="button" class="orbit-select-trigger" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
+          <span>{current?.label ?? value}</span>
+          <svg width="12" height="12" viewBox="0 0 12 12" fill="none" style={{ opacity: 0.65, transform: open ? "rotate(180deg)" : "rotate(0deg)", transition: "transform var(--agy-dur-fast) var(--agy-ease-standard)" }} aria-hidden="true">
+            <path d="M3 4.5L6 7.5L9 4.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </button>
+      }
+    >
+      <div role="listbox" aria-label={ariaLabel} style={{ display: "flex", flexDirection: "column", gap: "2px" }}>
+        {options.map((opt) => {
+          const sel = opt.value === value;
+          return (
+            <button key={opt.value} type="button" role="option" aria-selected={sel} class="orbit-select-option" onClick={() => { onChange(opt.value); setOpen(false); }}>
+              <span>{opt.label}</span>
+              {sel && <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true"><path d="M2.5 6.2L5 8.7L9.5 3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" /></svg>}
+            </button>
+          );
+        })}
+      </div>
+    </Popover>
+  );
+}
+
+export interface TabOption<T extends string = string> { value: T; label: ComponentChildren; disabled?: boolean; title?: string; }
+
+export function SegmentedTabs<T extends string = string>({ options, value, onChange, ariaLabel = "Sections", class: className }: { options: ReadonlyArray<TabOption<T>>; value: T; onChange: (v: T) => void; ariaLabel?: string; class?: string }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const btns = useRef<Array<HTMLButtonElement | null>>([]);
+  const measured = useRef(false);
+  const [anim, setAnim] = useState(false);
+  const [thumb, setThumb] = useState({ x: 0, w: 0, ready: false });
+
+  const measure = () => {
+    const idx = options.findIndex((o) => o.value === value);
+    const el = idx >= 0 ? btns.current[idx] : null;
+    if (!el) return setThumb((p) => ({ ...p, ready: false }));
+    setThumb({ x: el.offsetLeft, w: el.offsetWidth, ready: true });
+    if (!measured.current) { measured.current = true; window.requestAnimationFrame(() => setAnim(true)); }
+  };
+
+  useLayoutEffect(measure, [value, options.length]);
+  useEffect(() => {
+    const el = ref.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [value, options.length]);
+
+  return (
+    <div ref={ref} class={["orbit-tabs", className ?? ""].filter(Boolean).join(" ")} role="tablist" aria-label={ariaLabel}>
+      <span class="orbit-tabs-thumb" aria-hidden="true" style={{ width: `${thumb.w}px`, transform: `translateX(${thumb.x}px)`, opacity: thumb.ready ? 1 : 0, transition: anim ? undefined : "none" }} />
+      {options.map((opt, idx) => (
+        <button key={opt.value} ref={(n) => { btns.current[idx] = n; }} type="button" role="tab" aria-selected={opt.value === value} disabled={opt.disabled} title={opt.title} class="orbit-tab" onClick={() => { if (!opt.disabled) onChange(opt.value); }}>
+          {opt.label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+export type ToastTone = "info" | "ok" | "warn" | "err";
+const toasts = signal<Array<{ id: number; message: string; tone: ToastTone; closing?: boolean }>>([]);
+let nextToast = 1;
+
+export function pushToast(message: string, tone: ToastTone = "info", durationMs = 2600): void {
+  const id = nextToast++;
+  toasts.value = [...toasts.value, { id, message, tone }];
+  if (durationMs > 0) window.setTimeout(() => dismissToast(id), durationMs);
+}
+
+function dismissToast(id: number): void {
+  const cur = toasts.value;
+  if (!cur.some((t) => t.id === id && !t.closing)) return;
+  toasts.value = cur.map((t) => (t.id === id ? { ...t, closing: true } : t));
+  window.setTimeout(() => { toasts.value = toasts.value.filter((t) => t.id !== id); }, 110);
+}
+
+export function ToastStack() {
+  const items = toasts.value;
+  if (items.length === 0) return null;
+  return (
+    <div class="orbit-toast-stack" role="status" aria-live="polite">
+      {items.map((item) => (
+        <div key={item.id} class={`orbit-toast orbit-toast--${item.tone}${item.closing ? " orbit-toast--closing" : ""}`} onClick={() => dismissToast(item.id)}>
+          <span class="orbit-toast-dot" aria-hidden="true" />
+          <span>{item.message}</span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+export function RefreshIcon({ size = 13, class: className }: { size?: number; class?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" class={className} aria-hidden="true">
+      <path d="M13 8a5 5 0 1 1-1.46-3.54L13 5.9" />
+      <path d="M13 3.2v2.7h-2.7" />
+    </svg>
+  );
+}
+
+export function CheckIcon({ size = 13, class: className }: { size?: number; class?: string }) {
+  return (
+    <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" class={className} aria-hidden="true">
+      <path d="M3.3 8.4 6.5 11.6 12.7 4.9" />
+    </svg>
+  );
+}

@@ -1,0 +1,44 @@
+/* Colab Slide domain tokens layered on native AGY spec/design-tokens.css */
+
+:root {
+  --cs-track: color-mix(in srgb, var(--agy-fg) 9%, transparent);
+  --cs-ok-bar: color-mix(in srgb, var(--agy-ok-fg) 88%, var(--agy-bg));
+  --cs-ok-border: color-mix(in srgb, var(--agy-ok-fg) 38%, transparent);
+  --cs-warn-border: color-mix(in srgb, var(--agy-warn-fg) 34%, transparent);
+  --cs-err-border: color-mix(in srgb, var(--agy-err-fg) 36%, transparent);
+}
+
+html[data-theme="dark"],
+:root[data-theme="dark"] {
+  --cs-ok-bar: color-mix(in srgb, var(--agy-ok-fg) 72%, var(--agy-bg));
+  --cs-ok-border: color-mix(in srgb, var(--agy-ok-fg) 34%, transparent);
+  --cs-warn-border: color-mix(in srgb, var(--agy-warn-fg) 32%, transparent);
+  --cs-err-border: color-mix(in srgb, var(--agy-err-fg) 34%, transparent);
+}
+
+button {
+  cursor: pointer;
+  border: none;
+  background: transparent;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--agy-ring) 70%, transparent);
+  outline-offset: 1px;
+}
+
+.grow { flex: 1 1 auto; min-width: 0; }
+.muted { color: var(--agy-fg-3); }
+.xs-txt { font-size: 11px; }
+.tabular { font-variant-numeric: tabular-nums; }
+.row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.row-gap { display: inline-flex; align-items: center; gap: 4px; }
+.err-text { color: var(--agy-err-fg); }

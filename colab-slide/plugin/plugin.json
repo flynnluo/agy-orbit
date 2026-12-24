@@ -1,0 +1,11 @@
+{
+  "name": "colab-slide",
+  "displayName": "Colab Slide",
+  "version": "0.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Colab Slide: Rust MCP gateway + asyncio Python runtime engine, Preact slide-drawer & 2-pane split workspace, bidirectional .ipynb editor with SHA-256 conflict protection, reusable hardware/job profiles, dual-mode keep-alive, GPU/TPU queueing, headless batch jobs, remote files, and streaming console for Google Colab.",
+  "suggestedPrompts": [
+    "Open the Colab Slide panel",
+    "/colab Check my Colab CCU usage, profiles, and active sessions"
+  ]
+}

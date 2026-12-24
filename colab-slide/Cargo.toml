@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "colab-slide"
+version = "0.0.0"
+edition = "2021"
+description = "Colab Slide MCP App gateway, scheduler, and notebook engine"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
