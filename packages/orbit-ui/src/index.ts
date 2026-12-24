@@ -15,16 +15,23 @@ export {
 
 export {
   applyDocumentTheme,
+  applyFallbackTheme,
   applyHostContext,
   applyHostFonts,
   applyHostStyleVariables,
+  bootOrbitApp,
   callToolJson,
   connectHostTheming,
+  createInitialResultGate,
   createOrbitBridge,
   createParentPostMessageTransport,
   createRefreshAction,
   openExternalLink,
   openFileInAuxPane,
+  revealOrbitBoot,
+  waitForPaintFrames,
+  type BootOrbitAppOptions,
+  type InitialResultGate,
 } from "./bridge/host";
 
 export { Badge, LivePulse, type BadgeProps, type BadgeTone } from "./components/Badge";

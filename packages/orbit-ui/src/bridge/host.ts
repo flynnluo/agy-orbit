@@ -154,6 +154,122 @@ export function applyHostContext(ctx?: HostContext): void {
   }
 }
 
+export function applyFallbackTheme(): void {
+  const root = document.documentElement;
+  if (root.getAttribute("data-theme") === "light" || root.getAttribute("data-theme") === "dark") {
+    return;
+  }
+  const prefersDark =
+    typeof window !== "undefined" &&
+    (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true);
+  applyDocumentTheme(prefersDark ? "dark" : "light");
+}
+
+export function waitForPaintFrames(count = 2): Promise<void> {
+  if (typeof window === "undefined" || typeof window.requestAnimationFrame !== "function") {
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let remaining = Math.max(1, count);
+    const step = () => {
+      remaining -= 1;
+      if (remaining <= 0) resolve();
+      else window.requestAnimationFrame(step);
+    };
+    window.requestAnimationFrame(step);
+  });
+}
+
+let bootRevealStarted = false;
+export function revealOrbitBoot(): void {
+  if (bootRevealStarted) return;
+  const root = document.documentElement;
+  if (root.getAttribute("data-boot") === "ready") {
+    bootRevealStarted = true;
+    return;
+  }
+  bootRevealStarted = true;
+  void waitForPaintFrames(1).then(() => {
+    root.setAttribute("data-boot", "ready");
+  });
+}
+
+export interface InitialResultGate {
+  notify(): void;
+  wait(): Promise<boolean>;
+}
+
+export function createInitialResultGate(graceMs = 120): InitialResultGate {
+  let arrived = false;
+  let timer: number | null = null;
+  let resolveWait: ((ok: boolean) => void) | null = null;
+
+  return {
+    notify() {
+      arrived = true;
+      if (timer !== null) {
+        window.clearTimeout(timer);
+        timer = null;
+      }
+      if (resolveWait) {
+        const done = resolveWait;
+        resolveWait = null;
+        done(true);
+      }
+    },
+    wait() {
+      if (arrived) return Promise.resolve(true);
+      return new Promise<boolean>((resolve) => {
+        resolveWait = resolve;
+        timer = window.setTimeout(() => {
+          timer = null;
+          if (resolveWait) {
+            const done = resolveWait;
+            resolveWait = null;
+            done(arrived);
+          }
+        }, graceMs);
+      });
+    },
+  };
+}
+
+export interface BootOrbitAppOptions {
+  fallbackDelayMs?: number;
+  onConnected?: (ctx?: HostContext) => void;
+  onError?: (err: unknown) => void;
+  onFallback?: () => void;
+}
+
+export async function bootOrbitApp(
+  client: McpAppClient,
+  opts: BootOrbitAppOptions = {},
+): Promise<boolean> {
+  const fallbackDelayMs = opts.fallbackDelayMs ?? 2_500;
+  let settled = false;
+  const fallbackTimer = window.setTimeout(() => {
+    if (settled) return;
+    applyFallbackTheme();
+    opts.onFallback?.();
+  }, fallbackDelayMs);
+
+  try {
+    await client.connect();
+    settled = true;
+    window.clearTimeout(fallbackTimer);
+    const ctx = client.getHostContext();
+    applyHostContext(ctx);
+    opts.onConnected?.(ctx);
+    return true;
+  } catch (err) {
+    settled = true;
+    window.clearTimeout(fallbackTimer);
+    applyFallbackTheme();
+    opts.onError?.(err);
+    return false;
+  }
+}
+
 export function connectHostTheming(client: McpAppClient): void {
   const prev = client.onhostcontextchanged;
   client.onhostcontextchanged = (ctx) => {

@@ -116,9 +116,9 @@ html[data-theme="light"],
   html:not([data-theme]) {
     color-scheme: dark;
 
-    --orbit-bg: var(--color-background-primary, #131316);
-    --orbit-bg-2: var(--color-background-secondary, #1a1a1f);
-    --orbit-bg-3: var(--color-background-tertiary, #23232a);
+    --orbit-bg: var(--color-background-primary, #070708);
+    --orbit-bg-2: var(--color-background-secondary, #131317);
+    --orbit-bg-3: var(--color-background-tertiary, #1c1c22);
     --orbit-fg: var(--color-text-primary, #ececef);
     --orbit-fg-soft: var(--orbit-fg);
     --orbit-fg-2: var(--color-text-secondary, #a8a8b5);
@@ -177,9 +177,9 @@ html[data-theme="dark"],
 :root[data-theme="dark"] {
   color-scheme: dark;
 
-  --orbit-bg: var(--color-background-primary, #131316);
-  --orbit-bg-2: var(--color-background-secondary, #1a1a1f);
-  --orbit-bg-3: var(--color-background-tertiary, #23232a);
+  --orbit-bg: var(--color-background-primary, #070708);
+  --orbit-bg-2: var(--color-background-secondary, #131317);
+  --orbit-bg-3: var(--color-background-tertiary, #1c1c22);
   --orbit-fg: var(--color-text-primary, #ececef);
   --orbit-fg-soft: var(--orbit-fg);
   --orbit-fg-2: var(--color-text-secondary, #a8a8b5);

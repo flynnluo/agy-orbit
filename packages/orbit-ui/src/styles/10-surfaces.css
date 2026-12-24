@@ -39,8 +39,7 @@ html[data-theme="dark"],
 }
 
 html,
-body,
-#root {
+body {
   margin: 0;
   padding: 0;
   width: 100%;
@@ -54,17 +53,22 @@ body,
   overflow: hidden;
 }
 
-/* Transparent pre-boot state prevents wrong-theme flash before host context arrives */
-html[data-boot="pending"],
-html[data-boot="pending"] body,
-html[data-boot="pending"] #root {
-  background: transparent;
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--orbit-bg);
+  overflow: hidden;
 }
+
+/* Keep html/body painted with --orbit-bg and snap #root visible after host theme & data commit */
 html[data-boot="pending"] #root {
   opacity: 0;
+  pointer-events: none;
 }
 html[data-boot="ready"] #root {
-  animation: orbit-boot-in 160ms var(--orbit-ease-decel) both;
+  opacity: 1;
 }
 
 button,
