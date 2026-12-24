@@ -1,3 +1,4 @@
+import { formatClockTime, formatDurationMs, formatRelativeAge } from "@agy-orbit/ui";
 import type { DashboardTab, TimeRangePreset } from "./types";
 
 export const fmtUsd = (micro: number): string => {
@@ -13,13 +14,9 @@ export const fmtTok = (n: number): string => {
   return String(n);
 };
 
-export const fmtDur = (ms: number | null): string =>
-  ms === null ? "—" : ms >= 1000 ? `${(ms / 1000).toFixed(1)}s` : `${ms}ms`;
+export const fmtDur = (ms: number | null): string => formatDurationMs(ms);
 
-export const fmtTime = (tsMs: number): string => {
-  const d = new Date(tsMs);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
-};
+export const fmtTime = (tsMs: number): string => formatClockTime(tsMs);
 
 export const fmtDateShort = (tsMs: number): string => {
   const d = new Date(tsMs);
@@ -32,14 +29,8 @@ export const fmtSpeed = (tpsX10: number | null, est: boolean): string =>
 export const fmtTtft = (ms: number | null, est: boolean): string =>
   ms === null ? "—" : `${est ? "≈" : ""}${fmtDur(ms)}`;
 
-export const fmtAgo = (tsMs: number | null): string => {
-  if (!tsMs) return "Not synced";
-  const sec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
-  if (sec < 10) return "Synced just now";
-  if (sec < 60) return `Synced ${sec}s ago`;
-  const min = Math.floor(sec / 60);
-  return min < 60 ? `Synced ${min}m ago` : `Synced ${Math.floor(min / 60)}h ago`;
-};
+export const fmtAgo = (tsMs: number | null): string =>
+  formatRelativeAge(tsMs, { prefix: "Synced ", empty: "Not synced", justNowSec: 10 });
 
 export const RANGE_LABELS: Record<TimeRangePreset, string> = {
   today: "Today",

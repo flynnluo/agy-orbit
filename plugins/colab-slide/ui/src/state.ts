@@ -338,8 +338,24 @@ export async function refreshDiagnostics(silent = false): Promise<void> {
     if (!silent) showToast("Diagnostics updated.");
   } catch (err) {
     if (!silent) showToast(err instanceof Error ? err.message : String(err));
+    throw err;
   }
 }
+
+const diagRefreshAction = createRefreshAction(
+  async () => {
+    try {
+      await refreshDiagnostics(false);
+      return true;
+    } catch {
+      return false;
+    }
+  },
+  { minSpinMs: 520, doneMs: 1000, snapTurn: true },
+);
+export const diagRefreshingSig = diagRefreshAction.refreshing;
+export const diagDoneSig = diagRefreshAction.done;
+export const triggerDiagnosticsRefresh = diagRefreshAction.trigger;
 
 export async function stopSession(name: string): Promise<void> {
   if (stoppingSetSig.value.has(name)) return;

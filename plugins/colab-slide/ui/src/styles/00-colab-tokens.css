@@ -6,12 +6,6 @@
   --cs-ok-border: color-mix(in srgb, var(--orbit-ok-fg) 38%, transparent);
   --cs-warn-border: color-mix(in srgb, var(--orbit-warn-fg) 34%, transparent);
   --cs-err-border: color-mix(in srgb, var(--orbit-err-fg) 36%, transparent);
-
-  --tok-kw: #7c3aed;
-  --tok-str: #0f766e;
-  --tok-com: #5f5f6a;
-  --tok-num: #b45309;
-  --tok-fn: #2563eb;
 }
 
 html[data-theme="dark"],
@@ -20,12 +14,6 @@ html[data-theme="dark"],
   --cs-ok-border: color-mix(in srgb, var(--orbit-ok-fg) 34%, transparent);
   --cs-warn-border: color-mix(in srgb, var(--orbit-warn-fg) 32%, transparent);
   --cs-err-border: color-mix(in srgb, var(--orbit-err-fg) 34%, transparent);
-
-  --tok-kw: #c4b5fd;
-  --tok-str: #86efac;
-  --tok-com: #9090a0;
-  --tok-num: #fcd34d;
-  --tok-fn: #93c5fd;
 }
 
 button {
@@ -53,6 +41,4 @@ textarea:focus-visible {
 .tabular { font-variant-numeric: tabular-nums; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .row-gap { display: inline-flex; align-items: center; gap: 4px; }
-.danger-text { color: var(--orbit-err-fg); }
-.warn-text { color: var(--orbit-warn-fg); }
 .err-text { color: var(--orbit-err-fg); }

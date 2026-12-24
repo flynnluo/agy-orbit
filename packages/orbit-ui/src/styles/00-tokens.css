@@ -96,6 +96,15 @@
   --orbit-shadow-soft: 0 1px 2px rgba(15, 23, 42, 0.05), 0 4px 12px rgba(15, 23, 42, 0.04);
   --orbit-shadow-popover: 0 2px 8px rgba(15, 23, 42, 0.07), 0 14px 34px rgba(15, 23, 42, 0.12);
   --orbit-shadow-thumb: 0 1px 2px rgba(15, 23, 42, 0.08), 0 1px 4px rgba(15, 23, 42, 0.06);
+
+  /* Shared code syntax tokens */
+  --tok-kw: #7c3aed;
+  --tok-str: #0f766e;
+  --tok-com: #71717a;
+  --tok-num: #b45309;
+  --tok-fn: #1d4ed8;
+  --tok-flag: #0369a1;
+  --tok-cmd: #111827;
 }
 
 html[data-theme="light"],
@@ -139,6 +148,14 @@ html[data-theme="light"],
     --orbit-shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.22);
     --orbit-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.44), 0 18px 42px rgba(0, 0, 0, 0.54);
     --orbit-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+    --tok-kw: #c4b5fd;
+    --tok-str: #6ee7b7;
+    --tok-com: #8b8b98;
+    --tok-num: #fbbf24;
+    --tok-fn: #93c5fd;
+    --tok-flag: #7dd3fc;
+    --tok-cmd: #e4e4e7;
   }
 
   html:not([data-theme])[data-accent="pulse"] {
@@ -192,6 +209,14 @@ html[data-theme="dark"],
   --orbit-shadow-soft: 0 2px 6px rgba(0, 0, 0, 0.3), 0 8px 20px rgba(0, 0, 0, 0.22);
   --orbit-shadow-popover: 0 4px 16px rgba(0, 0, 0, 0.44), 0 18px 42px rgba(0, 0, 0, 0.54);
   --orbit-shadow-thumb: 0 1px 2px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+
+  --tok-kw: #c4b5fd;
+  --tok-str: #6ee7b7;
+  --tok-com: #8b8b98;
+  --tok-num: #fbbf24;
+  --tok-fn: #93c5fd;
+  --tok-flag: #7dd3fc;
+  --tok-cmd: #e4e4e7;
 }
 
 /* Per-plugin restrained brand presets (glow + logo + data-viz only; controls stay native) */

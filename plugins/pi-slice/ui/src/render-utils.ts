@@ -1,84 +1,15 @@
+import {
+  copyTextToClipboard,
+  escapeHtml,
+  formatClockTime,
+  formatDurationMs,
+  linkifyPlainText,
+  renderInlineMarkdown,
+  renderSafeMarkdown as orbitRenderSafeMarkdown,
+} from "@agy-orbit/ui";
 import type { ChatItem, ModelInfo } from "./types";
 
-export function escapeHtml(str: string): string {
-  return str
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-}
-
-function sanitizeLinkUrl(rawUrl: string): string | null {
-  const unescaped = rawUrl.replace(/&amp;/g, "&").trim();
-  if (/^(https?:\/\/|mailto:)/i.test(unescaped)) {
-    return unescaped;
-  }
-  return null;
-}
-
-export function linkifyPlainText(escapedText: string): string {
-  return escapedText.replace(/https?:\/\/[^\s<>"')\]\u3000-\u303f\uff00-\uffef]+/g, (rawUrl) => {
-    let url = rawUrl;
-    let suffix = "";
-    while (/[.,;:!?)]$/.test(url)) {
-      suffix = url.slice(-1) + suffix;
-      url = url.slice(0, -1);
-    }
-    if (!url) return rawUrl;
-    const safeHref = sanitizeLinkUrl(url);
-    if (!safeHref) return rawUrl;
-    return `<a class="md-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">${url}</a>${suffix}`;
-  });
-}
-
-function formatInlinePlainSegment(escapedSegment: string): string {
-  const linkRe = /\[([^\]]+)\]\(([^)\s]+)\)/g;
-  const out: string[] = [];
-  let last = 0;
-  let match: RegExpExecArray | null;
-
-  const formatText = (txt: string) =>
-    linkifyPlainText(txt)
-      .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-      .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w|\*)/g, "$1<em>$2</em>")
-      .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, "$1<em>$2</em>");
-
-  while ((match = linkRe.exec(escapedSegment)) !== null) {
-    if (match.index > last) out.push(formatText(escapedSegment.slice(last, match.index)));
-    const label = match[1];
-    const safeHref = sanitizeLinkUrl(match[2]);
-    if (safeHref) {
-      const formattedLabel = label
-        .replace(/~~([^~]+)~~/g, "<del>$1</del>")
-        .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
-        .replace(/(^|[^*\w])\*([^*\n]+)\*(?!\w|\*)/g, "$1<em>$2</em>");
-      out.push(
-        `<a class="md-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">${formattedLabel}</a>`,
-      );
-    } else {
-      out.push(match[0]);
-    }
-    last = linkRe.lastIndex;
-  }
-  if (last < escapedSegment.length) out.push(formatText(escapedSegment.slice(last)));
-  return out.join("");
-}
-
-export function renderInlineMarkdown(escapedLine: string): string {
-  const codeRe = /`([^`]+)`/g;
-  const parts: string[] = [];
-  let last = 0;
-  let match: RegExpExecArray | null;
-  while ((match = codeRe.exec(escapedLine)) !== null) {
-    if (match.index > last) parts.push(formatInlinePlainSegment(escapedLine.slice(last, match.index)));
-    parts.push(`<code>${match[1]}</code>`);
-    last = codeRe.lastIndex;
-  }
-  if (last < escapedLine.length) parts.push(formatInlinePlainSegment(escapedLine.slice(last)));
-  return parts.join("");
-}
+export { copyTextToClipboard, escapeHtml, formatClockTime, linkifyPlainText, renderInlineMarkdown };
 
 export type HighlightLang =
   | "js"
@@ -265,54 +196,6 @@ export function getToolVerb(toolName: string, status: "running" | "done" | "erro
   return toolName;
 }
 
-interface FenceBlock {
-  lang: string;
-  code: string;
-  closed: boolean;
-}
-
-function parseMarkdownSegments(raw: string): Array<{ type: "text"; text: string } | ({ type: "fence" } & FenceBlock)> {
-  const normalized = raw.replace(/\r\n?/g, "\n");
-  const lines = normalized.split("\n");
-  const segments: Array<{ type: "text"; text: string } | ({ type: "fence" } & FenceBlock)> = [];
-  let textBuf: string[] = [];
-  let openLen = 0;
-  let openLang = "";
-  let codeBuf: string[] = [];
-  const flushText = () => {
-    if (textBuf.length > 0) {
-      segments.push({ type: "text", text: textBuf.join("\n") });
-      textBuf = [];
-    }
-  };
-  for (const line of lines) {
-    if (openLen === 0) {
-      const openMatch = line.match(/^(`{3,})([a-zA-Z0-9_-]*)\s*$/);
-      if (openMatch) {
-        flushText();
-        openLen = openMatch[1].length;
-        openLang = openMatch[2] || "";
-        codeBuf = [];
-        continue;
-      }
-      textBuf.push(line);
-    } else {
-      const closeMatch = line.match(/^(`{3,})\s*$/);
-      if (closeMatch && closeMatch[1].length >= openLen) {
-        segments.push({ type: "fence", lang: openLang, code: codeBuf.join("\n"), closed: true });
-        openLen = 0;
-        openLang = "";
-        codeBuf = [];
-        continue;
-      }
-      codeBuf.push(line);
-    }
-  }
-  if (openLen > 0) segments.push({ type: "fence", lang: openLang, code: codeBuf.join("\n"), closed: false });
-  else flushText();
-  return segments;
-}
-
 export function splitStableMarkdownPrefix(raw: string): { stable: string; tail: string } {
   if (!raw) return { stable: "", tail: "" };
   const lineRe = /[^\n]*\n|[^\n]+$/g;
@@ -348,213 +231,14 @@ export function splitStableMarkdownPrefix(raw: string): { stable: string; tail: 
   return { stable: raw.slice(0, lastSafeIdx), tail: raw.slice(lastSafeIdx) };
 }
 
-function splitTableCells(line: string): string[] {
-  let trimmed = line.trim();
-  if (trimmed.startsWith("|")) trimmed = trimmed.slice(1);
-  if (trimmed.endsWith("|")) trimmed = trimmed.slice(0, -1);
-  const cells: string[] = [];
-  let cur = "";
-  for (let i = 0; i < trimmed.length; i += 1) {
-    if (trimmed[i] === "\\" && trimmed[i + 1] === "|") {
-      cur += "|";
-      i += 1;
-      continue;
-    }
-    if (trimmed[i] === "|") {
-      cells.push(cur.trim());
-      cur = "";
-      continue;
-    }
-    cur += trimmed[i];
-  }
-  cells.push(cur.trim());
-  return cells;
-}
-
-function isTableSeparatorLine(line: string): boolean {
-  return (
-    /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)+\|?\s*$/.test(line) ||
-    /^\s*\|\s*:?-{3,}:?\s*\|\s*$/.test(line)
-  );
-}
-
-function parseTableAlignments(sepLine: string): Array<"left" | "center" | "right" | null> {
-  return splitTableCells(sepLine).map((cell) => {
-    const left = cell.startsWith(":");
-    const right = cell.endsWith(":");
-    if (left && right) return "center";
-    if (right) return "right";
-    if (left) return "left";
-    return null;
-  });
-}
-
-function renderListRun(lines: string[], startIndex: number): { html: string; nextIndex: number } {
-  const parseItem = (line: string) => {
-    const ul = line.match(/^(\s*)[-*]\s+(.*)$/);
-    if (ul) {
-      const indent = ul[1].replace(/\t/g, "  ").length;
-      const body = ul[2];
-      const task = body.match(/^\[([ xX])\]\s+(.*)$/);
-      return {
-        indent,
-        tag: "ul" as const,
-        body: task ? task[2] : body,
-        task: task ? task[1].toLowerCase() === "x" : null,
-      };
-    }
-    const ol = line.match(/^(\s*)\d+\.\s+(.*)$/);
-    if (ol) {
-      return {
-        indent: ol[1].replace(/\t/g, "  ").length,
-        tag: "ol" as const,
-        body: ol[2],
-        task: null,
-      };
-    }
-    return null;
-  };
-  let i = startIndex;
-  const first = parseItem(lines[i]);
-  if (!first) return { html: "", nextIndex: i };
-  const buildLevel = (baseIndent: number, listTag: "ul" | "ol"): string => {
-    const items: string[] = [];
-    while (i < lines.length) {
-      const parsed = parseItem(lines[i]);
-      if (!parsed || parsed.indent < baseIndent) break;
-      if (parsed.indent === baseIndent && parsed.tag !== listTag) break;
-      if (parsed.indent > baseIndent) {
-        const nested = buildLevel(parsed.indent, parsed.tag);
-        if (items.length > 0) items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, `${nested}</li>`);
-        else items.push(`<li>${nested}</li>`);
-        continue;
-      }
-      const contentHtml =
-        parsed.task !== null
-          ? `<span class="md-task-box${parsed.task ? " checked" : ""}" aria-hidden="true">${parsed.task ? "✓" : ""}</span><span>${renderInlineMarkdown(escapeHtml(parsed.body))}</span>`
-          : renderInlineMarkdown(escapeHtml(parsed.body));
-      items.push(`<li${parsed.task !== null ? ' class="md-task-item"' : ""}>${contentHtml}</li>`);
-      i += 1;
-      if (i < lines.length) {
-        const peek = parseItem(lines[i]);
-        if (peek && peek.indent > baseIndent) {
-          const nested = buildLevel(peek.indent, peek.tag);
-          items[items.length - 1] = items[items.length - 1].replace(/<\/li>$/, `${nested}</li>`);
-        }
-      }
-    }
-    return `<${listTag} class="md-list">${items.join("")}</${listTag}>`;
-  };
-  return { html: buildLevel(first.indent, first.tag), nextIndex: i };
-}
-
-export function renderSafeMarkdown(raw: string): string {
-  if (!raw) return "";
-  const parts: string[] = [];
-  const isHr = (line: string) => /^(?:---+|\*\*\*+|___+)\s*$/.test(line.trim());
-  const isListLine = (line: string) => /^\s*(?:[-*]|\d+\.)\s+/.test(line);
-
-  const pushText = (chunk: string) => {
-    const blocks = chunk.split(/\n{2,}/);
-    for (const block of blocks) {
-      if (!block.trim()) continue;
-      const lines = block.replace(/^\n+|\n+$/g, "").split("\n");
-      let i = 0;
-      while (i < lines.length) {
-        const line = lines[i];
-        if (!line.trim()) {
-          i += 1;
-          continue;
-        }
-        if (isHr(line)) {
-          parts.push('<hr class="md-hr" />');
-          i += 1;
-          continue;
-        }
-        const heading = line.match(/^(#{1,6})\s+(.+)$/);
-        if (heading) {
-          const lvl = heading[1].length;
-          parts.push(
-            `<h${lvl} class="md-heading md-h${lvl}">${renderInlineMarkdown(escapeHtml(heading[2]))}</h${lvl}>`,
-          );
-          i += 1;
-          continue;
-        }
-        if (line.includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1])) {
-          const headers = splitTableCells(line);
-          const aligns = parseTableAlignments(lines[i + 1]);
-          i += 2;
-          const bodyRows: string[][] = [];
-          while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
-            bodyRows.push(splitTableCells(lines[i]));
-            i += 1;
-          }
-          const thHtml = headers
-            .map((h, idx) => {
-              const style = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
-              return `<th${style}>${renderInlineMarkdown(escapeHtml(h))}</th>`;
-            })
-            .join("");
-          const trHtml = bodyRows
-            .map((row) => {
-              const tds = headers
-                .map((_, idx) => {
-                  const style = aligns[idx] ? ` style="text-align:${aligns[idx]}"` : "";
-                  return `<td${style}>${renderInlineMarkdown(escapeHtml(row[idx] ?? ""))}</td>`;
-                })
-                .join("");
-              return `<tr>${tds}</tr>`;
-            })
-            .join("");
-          parts.push(
-            `<div class="md-table-wrap"><table class="md-table"><thead><tr>${thHtml}</tr></thead>${trHtml ? `<tbody>${trHtml}</tbody>` : ""}</table></div>`,
-          );
-          continue;
-        }
-        if (isListLine(line)) {
-          const { html, nextIndex } = renderListRun(lines, i);
-          if (html) parts.push(html);
-          i = nextIndex;
-          continue;
-        }
-        if (/^\s*>\s?/.test(line)) {
-          const qLines: string[] = [];
-          while (i < lines.length && /^\s*>\s?/.test(lines[i])) {
-            qLines.push(renderInlineMarkdown(escapeHtml(lines[i].replace(/^\s*>\s?/, ""))));
-            i += 1;
-          }
-          parts.push(`<blockquote class="md-quote">${qLines.join("<br />")}</blockquote>`);
-          continue;
-        }
-        const pLines: string[] = [];
-        while (
-          i < lines.length &&
-          lines[i].trim() &&
-          !isHr(lines[i]) &&
-          !/^(#{1,6})\s+/.test(lines[i]) &&
-          !isListLine(lines[i]) &&
-          !/^\s*>\s?/.test(lines[i]) &&
-          !(lines[i].includes("|") && i + 1 < lines.length && isTableSeparatorLine(lines[i + 1]))
-        ) {
-          pLines.push(renderInlineMarkdown(escapeHtml(lines[i])));
-          i += 1;
-        }
-        if (pLines.length > 0) parts.push(`<p>${pLines.join("<br />")}</p>`);
-      }
-    }
-  };
-
-  for (const seg of parseMarkdownSegments(raw)) {
-    if (seg.type === "text") {
-      pushText(seg.text);
-    } else {
-      const lang = seg.lang.trim();
-      const highlighted = highlightCodeBlock(seg.code.replace(/\n$/, ""), lang);
+export function renderPiMarkdown(raw: string): string {
+  return orbitRenderSafeMarkdown(raw, {
+    renderFence: (code, lang) => {
+      const highlighted = highlightCodeBlock(code, lang);
       const header = `<div class="code-header"><span class="code-lang">${escapeHtml(lang || "text")}</span><button type="button" class="code-copy-btn">Copy</button></div>`;
-      parts.push(`<div class="code-block">${header}<pre><code>${highlighted}</code></pre></div>`);
-    }
-  }
-  return parts.join("");
+      return `<div class="code-block">${header}<pre><code>${highlighted}</code></pre></div>`;
+    },
+  });
 }
 
 export function splitAgyContext(raw: string): { context: string | null; body: string } {
@@ -641,9 +325,7 @@ export function extractLatestAssistantText(
 }
 
 export function formatDuration(ms?: number): string {
-  if (ms === undefined || !Number.isFinite(ms)) return "";
-  if (ms < 1000) return `${Math.round(ms)}ms`;
-  return `${(ms / 1000).toFixed(1)}s`;
+  return formatDurationMs(ms, "");
 }
 
 export function formatTokens(n?: number): string {
@@ -659,11 +341,6 @@ export function formatElapsed(startedAt: number): string {
   const m = Math.floor(sec / 60);
   const s = sec % 60;
   return `${m}m ${String(s).padStart(2, "0")}s`;
-}
-
-export function formatClockTime(ts: number): string {
-  const d = new Date(ts);
-  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
 }
 
 export function summarizeToolArgs(args: unknown): string {
@@ -693,29 +370,4 @@ export function shortModelLabel(full: string | undefined, catalog: ModelInfo[]):
 
 export function getModelDisplayLabel(m: ModelInfo): string {
   return m.name || m.id;
-}
-
-export async function copyTextToClipboard(text: string): Promise<boolean> {
-  if (!text) return false;
-  if (navigator.clipboard?.writeText) {
-    try {
-      await navigator.clipboard.writeText(text);
-      return true;
-    } catch {
-      // Fall through to execCommand fallback.
-    }
-  }
-  try {
-    const ta = document.createElement("textarea");
-    ta.value = text;
-    ta.style.position = "fixed";
-    ta.style.opacity = "0";
-    document.body.appendChild(ta);
-    ta.select();
-    const ok = document.execCommand("copy");
-    ta.remove();
-    return ok;
-  } catch {
-    return false;
-  }
 }

@@ -1,8 +1,8 @@
 import { Button, CustomSelect } from "@agy-orbit/ui";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { balanceLevel, ccuChartBounds, ccuScaleMax, fmtEta, runwayLevel } from "../format";
-import { GaugeBar, RefreshIcon } from "../icons";
-import { overviewSig, refreshDiagnostics, saveSettings } from "../state";
+import { CheckIcon, GaugeBar, RefreshIcon } from "../icons";
+import { diagDoneSig, diagRefreshingSig, overviewSig, refreshDiagnostics, saveSettings, triggerDiagnosticsRefresh } from "../state";
 import type { CcuSample, ProbeIntervalSec } from "../types";
 
 type DrawerKey = "auth" | "ssh" | "probe" | "guard" | "keepalive" | "stack" | null;
@@ -269,7 +269,7 @@ export function MetricsPanel() {
   const toggle = (k: Exclude<DrawerKey, null>) => {
     setDrawer((prev) => (prev === k ? null : k));
     if (!diagnostics && (k === "auth" || k === "ssh" || k === "stack")) {
-      void refreshDiagnostics(true);
+      void refreshDiagnostics(true).catch(() => {});
     }
   };
 
@@ -401,11 +401,17 @@ export function MetricsPanel() {
             variant="ghost"
             iconOnly
             size="xs"
-            onClick={() => void refreshDiagnostics(false)}
+            class={diagDoneSig.value ? "orbit-btn-done" : undefined}
+            aria-busy={diagRefreshingSig.value}
+            onClick={() => void triggerDiagnosticsRefresh()}
             title="Refresh diagnostics"
             aria-label="Refresh diagnostics"
           >
-            <RefreshIcon size={12} />
+            {diagDoneSig.value && !diagRefreshingSig.value ? (
+              <CheckIcon size={12} class="orbit-check-pop" />
+            ) : (
+              <RefreshIcon size={12} class={diagRefreshingSig.value ? "orbit-spin-smooth" : undefined} />
+            )}
           </Button>
         </div>
 

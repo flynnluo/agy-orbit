@@ -10,13 +10,6 @@
   --ps-inline-code-fg: color-mix(in srgb, var(--orbit-fg) 90%, var(--orbit-info-fg));
   --ps-inline-code-bg: color-mix(in srgb, var(--orbit-fg) 6.5%, transparent);
   --ps-inline-code-border: color-mix(in srgb, var(--orbit-fg) 9%, transparent);
-  --tok-kw: #7c3aed;
-  --tok-str: #0f766e;
-  --tok-com: #71717a;
-  --tok-num: #b45309;
-  --tok-fn: #1d4ed8;
-  --tok-flag: #0369a1;
-  --tok-cmd: #111827;
 }
 
 html[data-theme="dark"],
@@ -25,13 +18,6 @@ html[data-theme="dark"],
   --ps-inline-code-fg: color-mix(in srgb, var(--orbit-fg) 90%, var(--orbit-info-fg));
   --ps-inline-code-bg: color-mix(in srgb, var(--orbit-fg) 9%, transparent);
   --ps-inline-code-border: color-mix(in srgb, var(--orbit-fg) 12%, transparent);
-  --tok-kw: #c4b5fd;
-  --tok-str: #6ee7b7;
-  --tok-com: #8b8b98;
-  --tok-num: #fbbf24;
-  --tok-fn: #93c5fd;
-  --tok-flag: #7dd3fc;
-  --tok-cmd: #e4e4e7;
 }
 
 .ps-shell {
@@ -813,10 +799,7 @@ html[data-theme="dark"],
   overflow: hidden;
   transition: background var(--orbit-dur-fast) var(--orbit-ease-standard), border-color var(--orbit-dur-fast) var(--orbit-ease-standard);
 }
-.ps-tool-card + .ps-tool-card,
-.ps-tool-group + .ps-tool-card,
-.ps-tool-card + .ps-tool-group,
-.ps-tool-group + .ps-tool-group {
+.ps-tool-card + .ps-tool-card {
   margin-top: -7px;
 }
 .ps-tool-card:hover,

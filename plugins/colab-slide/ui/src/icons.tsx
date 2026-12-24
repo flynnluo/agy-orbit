@@ -1,3 +1,5 @@
+export { CheckIcon, RefreshIcon } from "@agy-orbit/ui";
+
 export function Logo({ size = 18 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -59,22 +61,6 @@ export function FileIcon({ size = 14 }: { size?: number }) {
     <svg class="file-svg file" width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
       <path d="M4 2.25h5.2L12.5 5.6v8.15a.75.75 0 0 1-.75.75H4a.75.75 0 0 1-.75-.75V3A.75.75 0 0 1 4 2.25Z" stroke="currentColor" stroke-width="1.3" />
       <path d="M9 2.5v3.25h3.25" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  );
-}
-
-export function RefreshIcon({ size = 13, class: className }: { size?: number; class?: string }) {
-  return (
-    <svg class={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M13 8a5 5 0 1 1-1.3-3.35M13 2.5v2.7h-2.7" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
-    </svg>
-  );
-}
-
-export function CheckIcon({ size = 13, class: className }: { size?: number; class?: string }) {
-  return (
-    <svg class={className} width={size} height={size} viewBox="0 0 16 16" fill="none" aria-hidden="true">
-      <path d="M3.2 8.4L6.4 11.6L12.8 4.8" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" />
     </svg>
   );
 }

@@ -8,7 +8,7 @@ import {
   getToolVerb,
   highlightDiffText,
   looksLikeDiff,
-  renderSafeMarkdown,
+  renderPiMarkdown,
   resolvePosixPath,
   shortModelLabel,
   splitAgyContext,
@@ -52,7 +52,7 @@ function StreamingMarkdown({ text, streaming }: { text: string; streaming: boole
     if (!stableEl || !tailEl) return;
 
     if (!streaming) {
-      stableEl.innerHTML = renderSafeMarkdown(text);
+      stableEl.innerHTML = renderPiMarkdown(text);
       tailEl.innerHTML = "";
       cacheRef.current = { stableRaw: text, wasStreaming: false };
       return;
@@ -61,15 +61,15 @@ function StreamingMarkdown({ text, streaming }: { text: string; streaming: boole
     const { stable, tail } = splitStableMarkdownPrefix(text);
     const cache = cacheRef.current;
     if (!cache.wasStreaming || !stable.startsWith(cache.stableRaw)) {
-      stableEl.innerHTML = stable ? renderSafeMarkdown(stable) : "";
+      stableEl.innerHTML = stable ? renderPiMarkdown(stable) : "";
       cache.stableRaw = stable;
       cache.wasStreaming = true;
     } else if (stable.length > cache.stableRaw.length) {
-      const added = renderSafeMarkdown(stable.slice(cache.stableRaw.length));
+      const added = renderPiMarkdown(stable.slice(cache.stableRaw.length));
       if (added) stableEl.insertAdjacentHTML("beforeend", added);
       cache.stableRaw = stable;
     }
-    tailEl.innerHTML = tail ? renderSafeMarkdown(tail) : "";
+    tailEl.innerHTML = tail ? renderPiMarkdown(tail) : "";
   }, [text, streaming]);
 
   return (
@@ -97,7 +97,7 @@ function ThinkingBlock({
 
   useLayoutEffect(() => {
     if (isOpen && bodyRef.current) {
-      bodyRef.current.innerHTML = renderSafeMarkdown(text);
+      bodyRef.current.innerHTML = renderPiMarkdown(text);
     }
   }, [isOpen, text]);
 

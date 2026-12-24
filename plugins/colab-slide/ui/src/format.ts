@@ -1,3 +1,4 @@
+import { formatRelativeAge, stripAnsi } from "@agy-orbit/ui";
 import {
   HIGH_MEM_ONLY,
   formatCandidateLabel,
@@ -184,17 +185,7 @@ export function fmtAttemptShort(
 }
 
 export function fmtRelativeAge(ts?: number, now = Date.now()): string {
-  if (!ts) return "—";
-  const sec = Math.max(0, Math.round((now - ts) / 1000));
-  if (sec < 5) return "just now";
-  if (sec < 60) return `${sec}s ago`;
-  const min = Math.floor(sec / 60);
-  if (min < 60) return `${min}m ago`;
-  return `${Math.floor(min / 60)}h ${min % 60}m ago`;
-}
-
-export function stripAnsi(s: string): string {
-  return s.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, "");
+  return formatRelativeAge(ts, { now, compactHours: false });
 }
 
 export function formatStreamText(s: string): string {

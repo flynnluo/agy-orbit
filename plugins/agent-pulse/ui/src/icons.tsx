@@ -1,3 +1,4 @@
+import { CheckIcon, RefreshIcon } from "@agy-orbit/ui";
 import type { AgentSlug } from "./types";
 
 export function SharedSvgDefs() {
@@ -104,6 +105,8 @@ export function UiIcon({
   size?: number;
   class?: string;
 }) {
+  if (kind === "refresh") return <RefreshIcon size={size} class={className} />;
+  if (kind === "check") return <CheckIcon size={size} class={className} />;
   return (
     <svg
       width={size}
@@ -117,12 +120,6 @@ export function UiIcon({
       class={className}
       aria-hidden="true"
     >
-      {kind === "refresh" && (
-        <>
-          <path d="M21 12a9 9 0 1 1-2.64-6.36" />
-          <polyline points="21 3 21 9 15 9" />
-        </>
-      )}
       {kind === "download" && (
         <>
           <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
@@ -130,7 +127,6 @@ export function UiIcon({
           <line x1="12" y1="15" x2="12" y2="3" />
         </>
       )}
-      {kind === "check" && <polyline points="20 6 9 17 4 12" />}
       {kind === "sliders" && (
         <>
           <path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0" />
