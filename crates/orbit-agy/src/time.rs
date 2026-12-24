@@ -143,6 +143,22 @@ fn parse_digits(bytes: &[u8], start: usize, len: usize) -> Option<u32> {
     Some(val)
 }
 
+pub fn parse_ts_ms_f64(raw: f64, infer_seconds: bool) -> Option<i64> {
+    if !raw.is_finite() {
+        return None;
+    }
+    let ms = if infer_seconds && raw < 1e12 {
+        raw * 1000.0
+    } else {
+        raw
+    };
+    Some(ms.round() as i64)
+}
+
+pub fn parse_ts_ms_str(raw: &str) -> Option<i64> {
+    parse_iso_epoch(raw).map(|sec| (sec * 1000.0).round() as i64)
+}
+
 /// Parse ISO-8601 timestamp (`Z` or `±HH:MM` / `±HHMM`, optional fractional seconds) to POSIX epoch seconds.
 pub fn parse_iso_epoch(s: &str) -> Option<f64> {
     let b = s.as_bytes();

@@ -36,31 +36,63 @@ pub fn meta_ino_len(meta: &fs::Metadata) -> (u64, u64) {
 }
 
 pub fn open_append_lazy(path: &Path) -> io::Result<File> {
-    match OpenOptions::new().create(true).append(true).open(path) {
+    open_append_mode(path, None)
+}
+
+pub fn open_append_mode(path: &Path, mode: Option<u32>) -> io::Result<File> {
+    let open = || {
+        let mut opts = OpenOptions::new();
+        opts.create(true).append(true);
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(m);
+        }
+        #[cfg(not(unix))]
+        let _ = mode;
+        opts.open(path)
+    };
+    match open() {
         Ok(f) => Ok(f),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             if let Some(parent) = path.parent() {
                 fs::create_dir_all(parent)?;
             }
-            OpenOptions::new().create(true).append(true).open(path)
+            open()
         }
         Err(e) => Err(e),
     }
 }
 
+pub fn ensure_dir_mode(path: &Path, mode: u32) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(mode))?;
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    Ok(())
+}
+
 pub fn append_rotated(path: &Path, bytes: &[u8], max_bytes: u64) {
+    append_rotated_mode(path, bytes, max_bytes, None);
+}
+
+pub fn append_rotated_mode(path: &Path, bytes: &[u8], max_bytes: u64, mode: Option<u32>) {
     if max_bytes == 0 {
         return;
     }
-    let Ok(mut fh) = open_append_lazy(path) else {
+    let Ok(mut fh) = open_append_mode(path, mode) else {
         return;
     };
-    if fh.metadata().is_ok_and(|m| m.len() >= max_bytes) {
+    if fh.metadata().is_ok_and(|m| m.len().saturating_add(bytes.len() as u64) > max_bytes && m.len() > 0) {
         drop(fh);
         let mut bak = path.as_os_str().to_os_string();
         bak.push(".1");
         let _ = fs::rename(path, PathBuf::from(bak));
-        fh = match open_append_lazy(path) {
+        fh = match open_append_mode(path, mode) {
             Ok(f) => f,
             Err(_) => return,
         };
@@ -69,6 +101,14 @@ pub fn append_rotated(path: &Path, bytes: &[u8], max_bytes: u64) {
 }
 
 pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    atomic_write_impl(path, bytes, None, false)
+}
+
+pub fn atomic_write_mode(path: &Path, bytes: &[u8], mode: u32) -> io::Result<()> {
+    atomic_write_impl(path, bytes, Some(mode), true)
+}
+
+fn atomic_write_impl(path: &Path, bytes: &[u8], mode: Option<u32>, fsync: bool) -> io::Result<()> {
     let parent = path
         .parent()
         .ok_or_else(|| io::Error::new(ErrorKind::InvalidInput, "path has no parent directory"))?;
@@ -78,13 +118,35 @@ pub fn atomic_write(path: &Path, bytes: &[u8]) -> io::Result<()> {
         std::process::id(),
         now_nanos()
     ));
-    let mut created = File::create(&tmp);
+    let create_tmp = || {
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(m);
+        }
+        opts.open(&tmp)
+    };
+    let mut created = create_tmp();
     if matches!(&created, Err(e) if e.kind() == ErrorKind::NotFound) {
         fs::create_dir_all(parent)?;
-        created = File::create(&tmp);
+        created = create_tmp();
     }
     let mut f = created?;
-    if let Err(err) = f.write_all(bytes) {
+    let write_res = (|| -> io::Result<()> {
+        f.write_all(bytes)?;
+        if fsync {
+            f.sync_all()?;
+        }
+        #[cfg(unix)]
+        if let Some(m) = mode {
+            use std::os::unix::fs::PermissionsExt;
+            f.set_permissions(fs::Permissions::from_mode(m))?;
+        }
+        Ok(())
+    })();
+    if let Err(err) = write_res {
         drop(f);
         let _ = fs::remove_file(&tmp);
         return Err(err);
@@ -148,6 +210,20 @@ mod tests {
         append_rotated(&log, b"second-line\n", 10);
         assert_eq!(fs::read_to_string(dir.join("logs/events.jsonl.1")).unwrap(), "first-line\n");
         assert_eq!(fs::read_to_string(&log).unwrap(), "second-line\n");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn atomic_write_mode_applies_private_permissions() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp_dir("mode");
+        let sub = dir.join("secret");
+        ensure_dir_mode(&sub, 0o700).unwrap();
+        let target = sub.join("token.json");
+        atomic_write_mode(&target, b"{}", 0o600).unwrap();
+        assert_eq!(fs::metadata(&sub).unwrap().permissions().mode() & 0o777, 0o700);
+        assert_eq!(fs::metadata(&target).unwrap().permissions().mode() & 0o777, 0o600);
         let _ = fs::remove_dir_all(&dir);
     }
 }
