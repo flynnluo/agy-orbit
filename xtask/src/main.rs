@@ -1,4 +1,4 @@
-//! Unified workspace CLI for agy-orbit: list | build | install | bump | test.
+//! Unified workspace CLI for agy-orbit: list | build | install | bump | test | check | bench.
 
 mod registry;
 
@@ -304,6 +304,68 @@ fn cmd_test(args: &[String]) -> Result<(), String> {
     run_status(&mut cargo, "cargo test")
 }
 
+fn cmd_check(args: &[String]) -> Result<(), String> {
+    let root = workspace_root();
+    let skip_ui = should_skip_ui(args);
+
+    println!("=== 1. VERSION SYNC ===");
+    let mut drifts = Vec::new();
+    for spec in PLUGINS {
+        let pdir = root.join(spec.rel_dir);
+        let cargo_ver = read_cargo_version(&pdir.join("Cargo.toml"))?;
+        let manifest_ver = read_json_version(&pdir.join("plugin/plugin.json"))?;
+        if cargo_ver != manifest_ver {
+            drifts.push(format!("{}: Cargo.toml ({cargo_ver}) != plugin.json ({manifest_ver})", spec.id));
+        }
+        let ui_pkg = pdir.join("ui/package.json");
+        if ui_pkg.is_file() {
+            let ui_ver = read_json_version(&ui_pkg)?;
+            if cargo_ver != ui_ver {
+                drifts.push(format!("{}: Cargo.toml ({cargo_ver}) != ui/package.json ({ui_ver})", spec.id));
+            }
+        }
+    }
+    if !drifts.is_empty() {
+        return Err(format!("version drift detected:\n  {}", drifts.join("\n  ")));
+    }
+    println!("all {} plugin versions synced", PLUGINS.len());
+
+    println!("\n=== 2. RUST WORKSPACE TESTS ===");
+    let mut cargo = Command::new("cargo");
+    cargo.current_dir(&root).args(["test", "--workspace", "--offline"]);
+    run_status(&mut cargo, "cargo test --workspace --offline")?;
+
+    println!("\n=== 3. COLAB-SLIDE PYTHON SHIM TESTS ===");
+    let mut py = Command::new("python3");
+    py.current_dir(&root)
+        .args(["-m", "unittest", "discover", "-s", "plugins/colab-slide/tests/python", "-v"]);
+    run_status(&mut py, "python3 unittest (colab-slide)")?;
+
+    if !skip_ui {
+        println!("\n=== 4. UI TYPECHECK & BUILD ===");
+        let mut tc = Command::new("npm");
+        tc.current_dir(&root).args(["run", "typecheck"]);
+        run_status(&mut tc, "npm run typecheck")?;
+
+        let mut bui = Command::new("npm");
+        bui.current_dir(&root).args(["run", "build:ui"]);
+        run_status(&mut bui, "npm run build:ui")?;
+    } else {
+        println!("\n=== 4. UI TYPECHECK & BUILD (skipped) ===");
+    }
+
+    println!("\ncheck passed");
+    Ok(())
+}
+
+fn percentile_sorted(sorted: &[f64], p: f64) -> f64 {
+    if sorted.is_empty() {
+        return 0.0;
+    }
+    let idx = ((sorted.len() - 1) as f64 * p).round() as usize;
+    sorted[idx.min(sorted.len() - 1)]
+}
+
 fn print_usage() {
     println!("usage: cargo xtask <command>");
     println!("  list");
@@ -311,6 +373,7 @@ fn print_usage() {
     println!("  install [name|all] [--force] [--skip-ui]");
     println!("  bump <name> <X.Y.Z>");
     println!("  test [name|all]");
+    println!("  check [--skip-ui]");
     println!("  bench");
 }
 
@@ -440,8 +503,22 @@ fn cmd_bench() -> Result<(), String> {
     println!("\n=== LATENCY & CONCURRENCY ===");
     let nudge_bin = root.join("target/release/agy-nudge");
     if nudge_bin.is_file() {
-        let t0 = Instant::now();
+        // Warm up page-in / macOS signature cache before sampling.
+        for _ in 0..2 {
+            let mut child = Command::new(&nudge_bin)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .map_err(|e| format!("spawn agy-nudge warmup: {e}"))?;
+            if let Some(mut s) = child.stdin.take() {
+                let _ = s.write_all(b"{}");
+            }
+            let _ = child.wait();
+        }
+        let mut samples = Vec::with_capacity(20);
         for _ in 0..20 {
+            let t0 = Instant::now();
             let mut child = Command::new(&nudge_bin)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::null())
@@ -452,9 +529,17 @@ fn cmd_bench() -> Result<(), String> {
                 let _ = s.write_all(b"{}");
             }
             let _ = child.wait();
+            samples.push(t0.elapsed().as_secs_f64() * 1000.0);
         }
-        let total = t0.elapsed().as_secs_f64() * 1000.0;
-        println!("agy-nudge    20x cold: total={total:>6.1}ms avg={:>5.2}ms", total / 20.0);
+        let avg = samples.iter().sum::<f64>() / samples.len() as f64;
+        samples.sort_by(|a, b| a.total_cmp(b));
+        let p50 = percentile_sorted(&samples, 0.50);
+        let p95 = percentile_sorted(&samples, 0.95);
+        let min = samples[0];
+        let max = samples[samples.len() - 1];
+        println!(
+            "agy-nudge    20x warm: avg={avg:>5.2}ms p50={p50:>5.2}ms p95={p95:>5.2}ms min={min:>5.2}ms max={max:>5.2}ms"
+        );
     }
 
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
@@ -546,6 +631,7 @@ fn main() -> ExitCode {
         "install" => cmd_install(&args[1..]),
         "bump" => cmd_bump(&args[1..]),
         "test" => cmd_test(&args[1..]),
+        "check" => cmd_check(&args[1..]),
         "bench" => cmd_bench(),
         "help" | "--help" | "-h" => {
             print_usage();
@@ -565,6 +651,14 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn computes_percentiles_on_sorted_samples() {
+        let xs = vec![1.0, 2.0, 3.0, 4.0, 10.0];
+        assert_eq!(percentile_sorted(&[], 0.5), 0.0);
+        assert_eq!(percentile_sorted(&xs, 0.5), 3.0);
+        assert_eq!(percentile_sorted(&xs, 0.95), 10.0);
+    }
 
     #[test]
     fn validates_strict_semver() {
