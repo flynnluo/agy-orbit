@@ -99,7 +99,11 @@ fn open_entrypoint(gw: &GatewayState, args: &Map<String, Value>) -> Result<Value
     ))
 }
 
-fn handle_session(gw: &Arc<GatewayState>, args: &Map<String, Value>) -> Result<Value, String> {
+fn handle_session(
+    gw: &Arc<GatewayState>,
+    args: &Map<String, Value>,
+    ctx: &RequestContext,
+) -> Result<Value, String> {
     let eng = &gw.engine;
     let action = trim_opt(args, "action").unwrap_or_default();
     match action.as_str() {
@@ -131,7 +135,7 @@ fn handle_session(gw: &Arc<GatewayState>, args: &Map<String, Value>) -> Result<V
             let q = create_queue_from_map(eng, &p);
             let qid = q.get("queueId").and_then(Value::as_str).unwrap_or("?").to_owned();
             if opt_bool_or(args, "wait", false) {
-                let dq = eng.queues.wait_for_terminal(&qid, Duration::from_secs(600))?;
+                let dq = eng.queues.wait_for_terminal(&qid, Duration::from_secs(600), Some(&ctx.cancel))?;
                 let mut ov = eng.get_overview(false);
                 let status = dq.get("status").and_then(Value::as_str).unwrap_or("?");
                 let alloc = dq.get("allocatedSession");
@@ -278,10 +282,13 @@ fn handle_job(
             let job = create_job_from_map(eng, &p)?;
             let jid = job.get("jobId").and_then(Value::as_str).unwrap_or("?").to_owned();
             if opt_bool_or(args, "wait", false) {
-                let dj = eng.jobs.wait_for_terminal(&jid, Duration::from_secs(900))?;
+                let dj = eng.jobs.wait_for_terminal(&jid, Duration::from_secs(900), Some(&ctx.cancel))?;
                 let status = dj.get("status").and_then(Value::as_str).unwrap_or("?");
                 let ec = dj.get("exitCode").and_then(Value::as_i64).map(|n| n.to_string()).unwrap_or_else(|| "-".to_owned());
-                return Ok(tool_ok(format!("Job {jid} finished: status={status} exit={ec}."), Some(json!({ "job": dj }))));
+                let files: Vec<&str> = dj.get("downloadedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
+                let files_part = if files.is_empty() { String::new() } else { format!(" files={}", files.join(",")) };
+                let err_part = dj.get("error").and_then(Value::as_str).map(|e| format!(" error={e}")).unwrap_or_default();
+                return Ok(tool_ok(format!("Job {jid} finished: status={status} exit={ec}{files_part}{err_part}."), Some(json!({ "job": dj }))));
             }
             let mut ov = eng.get_overview(false);
             let sp = job.get("scriptPath").and_then(Value::as_str).unwrap_or("").to_owned();
@@ -297,14 +304,14 @@ fn handle_job(
                 return Ok(tool_ok(format_run_text(&res), Some(res)));
             }
             if let Some(queue_id) = trim_opt(args, "queue_id") {
-                let q = eng.queues.wait_for_terminal(&queue_id, Duration::from_millis(timeout_ms))?;
+                let q = eng.queues.wait_for_terminal(&queue_id, Duration::from_millis(timeout_ms), Some(&ctx.cancel))?;
                 let status = q.get("status").and_then(Value::as_str).unwrap_or("?");
                 let sess_part = q.get("allocatedSession").and_then(|s| s.get("name")).and_then(Value::as_str).map(|n| format!(" session='{n}'")).unwrap_or_default();
                 let err_part = q.get("error").and_then(Value::as_str).map(|e| format!(" error={e}")).unwrap_or_default();
                 return Ok(tool_ok(format!("Queue {queue_id} status={status}{sess_part}{err_part}"), Some(json!({ "queue": q }))));
             }
             if let Some(job_id) = trim_opt(args, "job_id") {
-                let j = eng.jobs.wait_for_terminal(&job_id, Duration::from_millis(timeout_ms))?;
+                let j = eng.jobs.wait_for_terminal(&job_id, Duration::from_millis(timeout_ms), Some(&ctx.cancel))?;
                 let status = j.get("status").and_then(Value::as_str).unwrap_or("?");
                 let ec = j.get("exitCode").and_then(Value::as_i64).map(|n| n.to_string()).unwrap_or_else(|| "-".to_owned());
                 let files: Vec<&str> = j.get("downloadedFiles").and_then(Value::as_array).map(|a| a.iter().filter_map(Value::as_str).collect()).unwrap_or_default();
@@ -338,7 +345,7 @@ pub fn call_tool(
             let filter = trim_opt(args, "session_name");
             Ok(tool_ok(format_status_text(&ov, filter.as_deref()), Some(ov)))
         }
-        "colab_session" => handle_session(gw, args),
+        "colab_session" => handle_session(gw, args, ctx),
         "colab_exec" => {
             let code = trim_opt(args, "code");
             let file_path = trim_opt(args, "file_path");
@@ -387,6 +394,9 @@ pub fn call_tool(
                 let lines = args.get("lines").and_then(Value::as_f64).map(|v| v.max(1.0) as usize);
                 let event_type = trim_opt(args, "event_type");
                 let res = eng.export_log(&session_name, &output_path, lines, event_type.as_deref());
+                if res.get("ok").and_then(Value::as_bool) != Some(true) {
+                    return Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("export_log failed.")));
+                }
                 let count = res.get("count").and_then(Value::as_u64).unwrap_or(0);
                 let out_p = res.get("path").and_then(Value::as_str).unwrap_or(&output_path);
                 return Ok(tool_ok(format!("Exported {count} events -> {out_p}"), Some(res)));
@@ -394,6 +404,9 @@ pub fn call_tool(
             let local_path = trim_opt(args, "local_path");
             if (action == "upload" || action == "download") && local_path.is_none() {
                 return Ok(tool_fail(format!("local_path is required for '{action}'.")));
+            }
+            if action == "rm" && trim_opt(args, "remote_path").or_else(|| trim_opt(args, "path")).is_none() {
+                return Ok(tool_fail("remote_path is required for 'rm'."));
             }
             if action == "upload" {
                 if let Some(ref lp) = local_path {

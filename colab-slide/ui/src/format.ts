@@ -210,6 +210,18 @@ export function fmtDuration(sec?: number | null): string {
   return `${s}s`;
 }
 
+export function fmtExactUptime(baseSec?: number | null, sampledAt?: number, now = Date.now()): string {
+  if (typeof baseSec !== "number" || !Number.isFinite(baseSec)) return "—";
+  const elapsed = sampledAt ? Math.max(0, Math.floor((now - sampledAt) / 1000)) : 0;
+  const total = Math.max(0, Math.floor(baseSec) + elapsed);
+  const days = Math.floor(total / 86400);
+  const h = Math.floor((total % 86400) / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const hms = `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  return days > 0 ? `${days}d ${hms}` : hms;
+}
+
 export function fmtCountdown(ts?: number, now = Date.now()): string {
   if (!ts) return "";
   const diff = Math.max(0, Math.round((ts - now) / 1000));

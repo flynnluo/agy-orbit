@@ -10,7 +10,8 @@ import type {
   QueueMode,
 } from "../types";
 
-export type DrawerTab = "queue" | "files" | "metrics" | null;
+export type DrawerTab = "launch" | "usage" | "settings" | null;
+export type SettingsSection = "auth" | "ssh" | "probe" | "guard" | "keepalive" | "stack" | null;
 
 export interface FileEntry {
   name: string;
@@ -18,6 +19,14 @@ export interface FileEntry {
   type: "file" | "directory" | string;
   size?: number;
   lastModified?: string;
+}
+
+export interface FilesState {
+  path: string;
+  items: FileEntry[];
+  loading: boolean;
+  error: string | null;
+  loaded: boolean;
 }
 
 export interface NotebookConflict {
@@ -47,16 +56,14 @@ export const secondarySessionSig = signal<string | null>(null);
 export const splitEnabledSig = signal<boolean>(false);
 export const splitRatioSig = signal<number>(0.5);
 export const drawerTabSig = signal<DrawerTab>(null);
-export const drawerAnimateSig = signal<boolean>(false);
+export type SettingsSectionKey = Exclude<SettingsSection, null>;
+export const settingsSectionSig = signal<SettingsSection>(null);
+export const settingsOpenSectionsSig = signal<Set<SettingsSectionKey>>(new Set());
 export const wideLayoutSig = signal<boolean>(typeof window !== "undefined" ? window.innerWidth >= 880 : false);
 
 export const consoleItemsSig = signal<Record<string, ConsoleItem[]>>({});
 export const notebooksSig = signal<Record<string, NotebookState>>({});
-
-export const filesPathSig = signal<string>("content");
-export const filesItemsSig = signal<FileEntry[]>([]);
-export const filesLoadingSig = signal<boolean>(false);
-export const filesErrorSig = signal<string | null>(null);
+export const filesBySessionSig = signal<Record<string, FilesState>>({});
 
 export const DEFAULT_QUEUE_CANDIDATES: AcceleratorCandidate[] = [
   { gpu: "A100", highMem: true },

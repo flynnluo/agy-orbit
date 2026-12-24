@@ -1,11 +1,15 @@
 import { Button, CustomSelect } from "../kit";
 import { useRef } from "preact/hooks";
+import { openLink } from "../bridge";
+import { ExternalIcon } from "../icons";
 import {
   activeSessionSig,
+  callUiAction,
   drawerTabSig,
   overviewSig,
   secondarySessionSig,
   selectSession,
+  showToast,
   splitEnabledSig,
   splitRatioSig,
   wideLayoutSig,
@@ -16,21 +20,53 @@ export function SplitWorkspace() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const ov = overviewSig.value;
   const sessions = ov?.sessions || [];
+  const orphans = ov?.orphans || [];
   const primaryName = activeSessionSig.value;
   const secondaryName = secondarySessionSig.value;
   const primary = sessions.find((s) => s.name === primaryName) || sessions[0];
   const secondary = sessions.find((s) => s.name === secondaryName && s.name !== primary?.name);
   const showSplit = wideLayoutSig.value && splitEnabledSig.value && sessions.length >= 2 && Boolean(primary && secondary);
 
+  const adoptOrphan = async (endpoint: string) => {
+    try {
+      await callUiAction("adopt_orphan", { endpoint });
+      showToast(`Adopted ${endpoint.slice(0, 12)}…`);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   if (!primary) {
     return (
       <div class="workspace-empty">
-        <div class="empty-hero">
+        <div class="empty-hero-card">
           <h2>No active Colab runtime</h2>
-          <p class="muted">Allocate a GPU/TPU or launch a saved Profile from the Queue drawer to start editing notebooks and streaming outputs.</p>
-          <Button variant="primary" size="sm" onClick={() => (drawerTabSig.value = "queue")}>
-            Open Queue &amp; Profiles
-          </Button>
+          <p class="muted-note">
+            Open Colab Web to allocate a GPU/TPU (browser has higher priority than CLI), then sync &amp; adopt it here to run notebooks and browse files.
+          </p>
+          <div class="launch-actions center">
+            <Button variant="primary" size="sm" class="launch-web-btn" onClick={() => void openLink("https://colab.research.google.com/")}>
+              <span>Open Colab Web</span>
+              <ExternalIcon size={12} />
+            </Button>
+            <Button variant="subtle" size="sm" class="launch-sync-btn" onClick={() => (drawerTabSig.value = "launch")}>
+              Launch &amp; Jobs
+            </Button>
+          </div>
+          {orphans.length > 0 && (
+            <div class="hw-list" style={{ width: "100%", marginTop: "4px" }}>
+              {orphans.map((o) => (
+                <div key={o.endpoint} class="orphan-row">
+                  <div class="row-gap" style={{ minWidth: 0 }}>
+                    <span class="led warn" />
+                    <span class="hw-name">{o.hardwareLabel}</span>
+                    <span class="hw-detail">{o.endpoint}</span>
+                  </div>
+                  <Button variant="primary" size="xs" onClick={() => void adoptOrphan(o.endpoint)}>Adopt</Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
     );
@@ -41,16 +77,23 @@ export function SplitWorkspace() {
     const wrap = wrapRef.current;
     if (!wrap) return;
     const rect = wrap.getBoundingClientRect();
+    const prevSelect = document.body.style.userSelect;
+    document.body.style.userSelect = "none";
     const onMove = (mv: MouseEvent) => {
       const ratio = (mv.clientX - rect.left) / Math.max(1, rect.width);
       splitRatioSig.value = Math.max(0.28, Math.min(0.72, ratio));
     };
-    const onUp = () => {
+    const cleanup = () => {
+      document.body.style.userSelect = prevSelect;
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("mouseup", onUp);
+      window.removeEventListener("mouseup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      window.removeEventListener("blur", cleanup);
     };
     window.addEventListener("mousemove", onMove);
-    window.addEventListener("mouseup", onUp);
+    window.addEventListener("mouseup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+    window.addEventListener("blur", cleanup);
   };
 
   if (!showSplit) {

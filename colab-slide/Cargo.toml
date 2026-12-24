@@ -2,12 +2,11 @@
 
 [package]
 name = "colab-slide"
-version = "0.0.0"
+version = "0.8.0"
 edition = "2021"
 description = "Colab Slide MCP App gateway, scheduler, and notebook engine"
 
 [dependencies]
-serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 [profile.release]

@@ -246,6 +246,9 @@ pub fn cap_head_tail<F: FnOnce(usize) -> String>(
     tail_chars: usize,
     marker: F,
 ) -> String {
+    if text.len() <= max_chars {
+        return text.to_owned();
+    }
     let char_count = text.chars().count();
     if char_count <= max_chars {
         return text.to_owned();

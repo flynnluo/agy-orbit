@@ -151,6 +151,11 @@ impl RuntimeEngine {
         let norm = remote_path.trim_start_matches('/');
         let tmp_dir = std::env::temp_dir().join(short_id("cs-nbw", 10));
         let _ = fs::create_dir_all(&tmp_dir);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = fs::set_permissions(&tmp_dir, fs::Permissions::from_mode(0o700));
+        }
         let cleanup = || {
             let _ = fs::remove_dir_all(&tmp_dir);
         };
@@ -205,10 +210,10 @@ impl RuntimeEngine {
         } else {
             format!("/{}", remote_dir.trim_matches('/'))
         };
-        if norm_remote == "/" || norm_remote.is_empty() {
+        let trimmed = norm_remote.trim_end_matches('/');
+        if trimmed.is_empty() || trimmed == "/." || trimmed.split('/').filter(|s| !s.is_empty() && *s != ".").count() == 0 {
             return json!({ "ok": false, "error": "Refusing to archive root directory '/'." });
         }
-        let trimmed = norm_remote.trim_end_matches('/');
         let parent = Path::new(trimmed).parent().map(|p| p.to_string_lossy().into_owned()).filter(|s| !s.is_empty()).unwrap_or_else(|| "/".to_owned());
         let base = Path::new(trimmed).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         let tmp_remote = format!("/content/.colab-slide-pack-{}.tar.gz", short_id("pk", 8));

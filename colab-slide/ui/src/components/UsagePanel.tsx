@@ -1,36 +1,15 @@
-import { Button, CustomSelect } from "../kit";
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { balanceLevel, ccuChartBounds, ccuScaleMax, fmtEta, runwayLevel } from "../format";
-import { CheckIcon, GaugeBar, RefreshIcon } from "../icons";
-import { diagDoneSig, diagRefreshingSig, overviewSig, refreshDiagnostics, saveSettings, triggerDiagnosticsRefresh } from "../state";
-import type { CcuSample, ProbeIntervalSec } from "../types";
-
-type DrawerKey = "auth" | "ssh" | "probe" | "guard" | "keepalive" | "stack" | null;
-
-const AUTH_OPTIONS = [
-  { value: "oauth2", label: "OAuth2" },
-  { value: "adc", label: "ADC" },
-] as const;
-
-const PROBE_INTERVAL_OPTIONS = [
-  { value: "0", label: "Off" },
-  { value: "30", label: "30s" },
-  { value: "60", label: "60s" },
-  { value: "180", label: "3m" },
-  { value: "300", label: "5m" },
-] as const;
-
-const KEEPALIVE_MODE_OPTIONS = [
-  { value: "kernel", label: "Kernel (pass)" },
-  { value: "ssh", label: "SSH (true)" },
-] as const;
+import { GaugeBar } from "../icons";
+import { drawerTabSig, overviewSig, settingsSectionSig } from "../state";
+import type { CcuSample } from "../types";
 
 function CcuChart({ history }: { history: CcuSample[] }) {
   const rawId = useId().replace(/[^a-zA-Z0-9_-]/g, "");
   const clipId = `csPlotClip-${rawId}`;
   const gradId = `csAreaGrad-${rawId}`;
   const wrapRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ w: 316, h: 136 });
+  const [size, setSize] = useState({ w: 316, h: 146 });
   const [hoverIdx, setHoverIdx] = useState<number | null>(null);
 
   useEffect(() => {
@@ -38,7 +17,7 @@ function CcuChart({ history }: { history: CcuSample[] }) {
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver((entries) => {
       const r = entries[0]?.contentRect;
-      if (r && r.width > 100) setSize({ w: Math.round(r.width), h: 136 });
+      if (r && r.width > 100) setSize({ w: Math.round(r.width), h: 146 });
     });
     ro.observe(el);
     return () => ro.disconnect();
@@ -48,10 +27,10 @@ function CcuChart({ history }: { history: CcuSample[] }) {
     return <div class="empty-card">Collecting CCU samples…</div>;
   }
 
-  const padL = 38;
+  const padL = 44;
   const padR = 10;
   const padT = 10;
-  const padB = 20;
+  const padB = 22;
   const plotW = Math.max(1, size.w - padL - padR);
   const plotH = Math.max(1, size.h - padT - padB);
   const bottomY = padT + plotH;
@@ -85,8 +64,8 @@ function CcuChart({ history }: { history: CcuSample[] }) {
 
   const midBal = (b.maxBal + b.minBal) / 2;
   const yTicks = [
-    { val: b.maxBal, y: padT + 3 },
-    { val: midBal, y: padT + plotH / 2 + 3 },
+    { val: b.maxBal, y: padT + 4 },
+    { val: midBal, y: padT + plotH / 2 + 4 },
     { val: b.minBal, y: bottomY - 1 },
   ];
   const barMaxH = plotH * 0.28;
@@ -164,8 +143,8 @@ function CcuChart({ history }: { history: CcuSample[] }) {
             <rect x={padL} y={padT} width={plotW} height={plotH} />
           </clipPath>
           <linearGradient id={gradId} x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="var(#d97706)" stop-opacity={areaOpacity} />
-            <stop offset="100%" stop-color="var(#d97706)" stop-opacity="0" />
+            <stop offset="0%" stop-color="var(--cs-accent)" stop-opacity={areaOpacity} />
+            <stop offset="100%" stop-color="var(--cs-accent)" stop-opacity="0" />
           </linearGradient>
         </defs>
 
@@ -179,7 +158,7 @@ function CcuChart({ history }: { history: CcuSample[] }) {
               stroke="var(--agy-border)"
               stroke-dasharray={i === 2 ? undefined : "3 3"}
             />
-            <text class="y-tick" x={padL - 5} y={tk.y} font-size="9.5" fill="var(--agy-fg-3)" text-anchor="end">
+            <text class="y-tick" x={padL - 6} y={tk.y} font-size="11" fill="var(--agy-fg-2)" text-anchor="end">
               {fmtY(tk.val)}
             </text>
           </g>
@@ -199,7 +178,7 @@ function CcuChart({ history }: { history: CcuSample[] }) {
                 height={bh}
                 rx="1"
                 fill="var(--agy-info-fg)"
-                opacity="0.28"
+                opacity="0.3"
               />
             );
           })}
@@ -207,15 +186,15 @@ function CcuChart({ history }: { history: CcuSample[] }) {
           <polyline
             points={linePts.join(" ")}
             fill="none"
-            stroke="var(#d97706)"
+            stroke="var(--cs-accent)"
             stroke-width="2"
             stroke-linejoin="round"
             stroke-linecap="round"
           />
         </g>
 
-        <circle cx={lastX} cy={lastY} r="5.5" fill="var(#d97706)" opacity="0.2" />
-        <circle cx={lastX} cy={lastY} r="2.8" fill="var(#d97706)" />
+        <circle cx={lastX} cy={lastY} r="5.5" fill="var(--cs-accent)" opacity="0.2" />
+        <circle cx={lastX} cy={lastY} r="2.8" fill="var(--cs-accent)" />
 
         {hovered && (
           <g>
@@ -231,15 +210,15 @@ function CcuChart({ history }: { history: CcuSample[] }) {
               cx={xOf(hovered.timestamp)}
               cy={yOf(hovered.balance)}
               r="3.4"
-              fill="var(#d97706)"
+              fill="var(--cs-accent)"
               stroke="var(--agy-bg)"
               stroke-width="1.5"
             />
           </g>
         )}
 
-        <text x={padL} y={size.h - 4} font-size="9.5" fill="var(--agy-fg-3)">{fmtTs(b.minTs)}</text>
-        <text x={size.w - padR} y={size.h - 4} font-size="9.5" fill="var(--agy-fg-3)" text-anchor="end">{fmtTs(b.maxTs)}</text>
+        <text x={padL} y={size.h - 4} font-size="11" fill="var(--agy-fg-2)">{fmtTs(b.minTs)}</text>
+        <text x={size.w - padR} y={size.h - 4} font-size="11" fill="var(--agy-fg-2)" text-anchor="end">{fmtTs(b.maxTs)}</text>
       </svg>
 
       <div class="chart-legend">
@@ -250,12 +229,11 @@ function CcuChart({ history }: { history: CcuSample[] }) {
   );
 }
 
-export function MetricsPanel() {
+export function UsagePanel() {
   const ov = overviewSig.value;
-  const [drawer, setDrawer] = useState<DrawerKey>(null);
   if (!ov) return null;
 
-  const { usage, settings, diagnostics, ccuHistory } = ov;
+  const { usage, settings, ccuHistory } = ov;
   const bal = usage.ok && typeof usage.balance === "number" ? usage.balance : null;
   const balLvl = balanceLevel(bal, settings);
   const runLvl = runwayLevel(usage.estimatedHours, Boolean(usage.ok));
@@ -266,62 +244,10 @@ export function MetricsPanel() {
   const deltaTone = delta === null ? "muted" : delta > 0.01 ? "ok" : delta < -0.01 ? "warn" : "muted";
   const deltaText = delta === null ? null : `${delta > 0 ? "+" : ""}${delta.toFixed(2)} CCU`;
 
-  const toggle = (k: Exclude<DrawerKey, null>) => {
-    setDrawer((prev) => (prev === k ? null : k));
-    if (!diagnostics && (k === "auth" || k === "ssh" || k === "stack")) {
-      void refreshDiagnostics(true).catch(() => {});
-    }
+  const openGuardSettings = () => {
+    settingsSectionSig.value = "guard";
+    drawerTabSig.value = "settings";
   };
-
-  const probeLabel = settings.probeIntervalSec
-    ? settings.probeIntervalSec >= 60 && settings.probeIntervalSec % 60 === 0
-      ? `${settings.probeIntervalSec / 60}m`
-      : `${settings.probeIntervalSec}s`
-    : "Off";
-
-  const cfgTiles: Array<{
-    key: Exclude<DrawerKey, null>;
-    title: string;
-    value: string;
-    led: "ok" | "warn" | "err" | "idle";
-  }> = [
-    {
-      key: "auth",
-      title: "Auth & API",
-      value: settings.authProvider === "oauth2" ? "OAuth2" : "ADC",
-      led: diagnostics?.auth?.ok ? "ok" : diagnostics?.auth ? "err" : "idle",
-    },
-    {
-      key: "ssh",
-      title: "SSH Bridge",
-      value: diagnostics?.ssh?.usable ? "Ready" : diagnostics ? "Setup" : "Check",
-      led: diagnostics?.ssh?.usable ? "ok" : diagnostics ? "warn" : "idle",
-    },
-    {
-      key: "probe",
-      title: "VM Probe",
-      value: probeLabel,
-      led: settings.probeIntervalSec ? "ok" : "idle",
-    },
-    {
-      key: "guard",
-      title: "CCU Guard",
-      value: settings.lowCcuAutoStopEnabled ? `Auto ≤${settings.lowCcuAutoStopThreshold}` : "Warn only",
-      led: settings.lowCcuAutoStopEnabled ? "ok" : "warn",
-    },
-    {
-      key: "keepalive",
-      title: "Keep-Alive",
-      value: settings.defaultKeepAliveMode === "kernel" ? "Kernel" : "SSH",
-      led: "ok",
-    },
-    {
-      key: "stack",
-      title: "Runtime",
-      value: diagnostics?.pythonVersion ? `Py ${diagnostics.pythonVersion}` : "Inspect",
-      led: diagnostics?.pythonVersion ? "ok" : "idle",
-    },
-  ];
 
   return (
     <div class="panel-body">
@@ -372,14 +298,14 @@ export function MetricsPanel() {
           <div class="kpi-sub">{fmtEta(usage.estimatedHours, Boolean(usage.ok))}</div>
         </div>
 
-        <button class="guard-strip" onClick={() => toggle("guard")} title="Configure CCU Guard">
+        <button class="guard-strip" onClick={openGuardSettings} title="Open CCU Guard in Settings">
           <span class="guard-left">
             <span class="guard-lbl">Guard</span>
             <span class={`code-tag tone-${settings.lowCcuAutoStopEnabled ? "ok" : "warn"}`}>
               {settings.lowCcuAutoStopEnabled ? `AUTO ≤${settings.lowCcuAutoStopThreshold}` : "WARN-ONLY"}
             </span>
           </span>
-          <span class="guard-right">Warn &lt; {settings.lowCcuWarnThreshold} CCU</span>
+          <span class="guard-right">Warn &lt; {settings.lowCcuWarnThreshold} CCU →</span>
         </button>
       </div>
 
@@ -392,170 +318,6 @@ export function MetricsPanel() {
           <span class="muted xs-txt tabular">{ccuHistory.length} pts</span>
         </div>
         <CcuChart history={ccuHistory} />
-      </section>
-
-      <section class="cfg-section">
-        <div class="cfg-head">
-          <span>Runtime &amp; Config</span>
-          <Button
-            variant="ghost"
-            iconOnly
-            size="xs"
-            class={diagDoneSig.value ? "orbit-btn-done" : undefined}
-            aria-busy={diagRefreshingSig.value}
-            onClick={() => void triggerDiagnosticsRefresh()}
-            title="Refresh diagnostics"
-            aria-label="Refresh diagnostics"
-          >
-            {diagDoneSig.value && !diagRefreshingSig.value ? (
-              <CheckIcon size={12} class="orbit-check-pop" />
-            ) : (
-              <RefreshIcon size={12} class={diagRefreshingSig.value ? "orbit-spin-smooth" : undefined} />
-            )}
-          </Button>
-        </div>
-
-        <div class="cfg-grid">
-          {cfgTiles.map((t) => (
-            <button
-              key={t.key}
-              class={`cfg-tile ${drawer === t.key ? "active" : ""}`}
-              onClick={() => toggle(t.key)}
-              aria-expanded={drawer === t.key}
-            >
-              <span class="cfg-t-row">
-                <span class="cfg-t">{t.title}</span>
-                <span class="cfg-chev">{drawer === t.key ? "▾" : "▸"}</span>
-              </span>
-              <span class="cfg-v-row">
-                <span class={`led ${t.led}`} />
-                <span class="cfg-v">{t.value}</span>
-              </span>
-            </button>
-          ))}
-        </div>
-
-        {drawer === "auth" && (
-          <div class="cfg-drawer">
-            <div class="field-row">
-              <label>Provider</label>
-              <CustomSelect
-                options={AUTH_OPTIONS}
-                value={settings.authProvider}
-                ariaLabel="Auth provider"
-                onChange={(val) => void saveSettings({ authProvider: val })}
-              />
-              <Button variant="ghost" size="xs" onClick={() => void refreshDiagnostics(false)}>Re-check</Button>
-            </div>
-            {diagnostics?.auth && (
-              <div class="muted-note">
-                {diagnostics.auth.ok ? `OK · ${diagnostics.auth.email || ""} (${diagnostics.auth.expiresInMin ?? "?"}m)` : diagnostics.auth.error}
-              </div>
-            )}
-          </div>
-        )}
-
-        {drawer === "ssh" && (
-          <div class="cfg-drawer">
-            <div class="muted-note">
-              {diagnostics?.ssh?.usable
-                ? `Ready · keys: ${diagnostics.ssh.keys.length} (max ${diagnostics.ssh.maxConcurrent})`
-                : diagnostics?.ssh?.warning || "Click Re-check to inspect ~/.ssh/ keys."}
-            </div>
-            <Button variant="ghost" size="xs" onClick={() => void refreshDiagnostics(false)}>Re-check</Button>
-          </div>
-        )}
-
-        {drawer === "probe" && (
-          <div class="cfg-drawer">
-            <div class="field-row">
-              <label>Interval</label>
-              <CustomSelect
-                options={PROBE_INTERVAL_OPTIONS}
-                value={String(settings.probeIntervalSec)}
-                ariaLabel="Probe interval"
-                onChange={(val) => void saveSettings({ probeIntervalSec: Number(val) as ProbeIntervalSec })}
-              />
-              <label class="check-lbl">
-                <input
-                  type="checkbox"
-                  checked={settings.preferSshProbe}
-                  onChange={(e) => void saveSettings({ preferSshProbe: (e.target as HTMLInputElement).checked })}
-                />
-                SSH-first
-              </label>
-            </div>
-          </div>
-        )}
-
-        {drawer === "guard" && (
-          <div class="cfg-drawer">
-            <div class="field-row">
-              <label>Warn &lt;</label>
-              <input
-                type="number"
-                class="input xs num"
-                value={settings.lowCcuWarnThreshold}
-                onChange={(e) => void saveSettings({ lowCcuWarnThreshold: Number((e.target as HTMLInputElement).value) })}
-              />
-              <label class="check-lbl">
-                <input
-                  type="checkbox"
-                  checked={settings.lowCcuAutoStopEnabled}
-                  onChange={(e) => void saveSettings({ lowCcuAutoStopEnabled: (e.target as HTMLInputElement).checked })}
-                />
-                Auto-stop ≤
-              </label>
-              <input
-                type="number"
-                class="input xs num"
-                value={settings.lowCcuAutoStopThreshold}
-                onChange={(e) => void saveSettings({ lowCcuAutoStopThreshold: Number((e.target as HTMLInputElement).value) })}
-              />
-            </div>
-          </div>
-        )}
-
-        {drawer === "keepalive" && (
-          <div class="cfg-drawer">
-            <div class="field-row">
-              <CustomSelect
-                options={KEEPALIVE_MODE_OPTIONS}
-                value={settings.defaultKeepAliveMode}
-                ariaLabel="Default keep-alive mode"
-                onChange={(val) => void saveSettings({ defaultKeepAliveMode: val })}
-              />
-              <input
-                type="number"
-                class="input xs num"
-                min={2}
-                max={30}
-                value={settings.defaultKeepAliveIntervalMin}
-                onChange={(e) => void saveSettings({ defaultKeepAliveIntervalMin: Number((e.target as HTMLInputElement).value) })}
-              />
-              <span class="muted">min</span>
-              <input
-                type="number"
-                class="input xs num"
-                min={0.5}
-                max={24}
-                step={0.5}
-                value={settings.defaultKeepAliveMaxHours}
-                onChange={(e) => void saveSettings({ defaultKeepAliveMaxHours: Number((e.target as HTMLInputElement).value) })}
-              />
-              <span class="muted">h max</span>
-            </div>
-          </div>
-        )}
-
-        {drawer === "stack" && (
-          <div class="cfg-drawer">
-            <div class="muted-note">
-              Python {diagnostics?.pythonVersion || "—"} · colab-cli {diagnostics?.colabCliVersion || "—"} · jkc {diagnostics?.jkcVersion || "—"}
-            </div>
-            <Button variant="ghost" size="xs" onClick={() => void refreshDiagnostics(false)}>Re-check</Button>
-          </div>
-        )}
       </section>
     </div>
   );

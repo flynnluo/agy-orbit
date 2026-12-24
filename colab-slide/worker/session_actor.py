@@ -50,17 +50,28 @@ def _build_script_runner_code(
     env_vars: Optional[Dict[str, str]] = None,
     argv: Optional[List[str]] = None,
 ) -> str:
-    """Wrap script execution so `from __future__`, `__file__`, `sys.argv`, and tracebacks stay intact."""
+    """Wrap script execution so `from __future__`, `__file__`, `sys.argv`, and tracebacks stay intact while restoring globals."""
     lines = ["import os as __cs_os, sys as __cs_sys"]
     if env_vars:
         for k, v in env_vars.items():
             if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k):
                 lines.append(f"__cs_os.environ[{k!r}] = {v!r}")
+    lines.append("__cs_prev_argv = list(__cs_sys.argv)")
+    lines.append("__cs_has_file = '__file__' in globals()")
+    lines.append("__cs_prev_file = globals().get('__file__')")
+    lines.append("__cs_prev_name = globals().get('__name__')")
     if argv is not None:
         lines.append(f"__cs_sys.argv = {argv!r}")
     lines.append(f"__file__ = {filename!r}")
     lines.append('__name__ = "__main__"')
-    lines.append(f"exec(compile({src!r}, {filename!r}, 'exec'), globals())")
+    lines.append("try:")
+    lines.append(f"    exec(compile({src!r}, {filename!r}, 'exec'), globals())")
+    lines.append("finally:")
+    lines.append("    __cs_sys.argv = __cs_prev_argv")
+    lines.append("    if __cs_has_file: __file__ = __cs_prev_file")
+    lines.append("    else: globals().pop('__file__', None)")
+    lines.append("    __name__ = __cs_prev_name")
+    lines.append("    for __cs_k in ('__cs_prev_argv', '__cs_has_file', '__cs_prev_file', '__cs_prev_name'): globals().pop(__cs_k, None)")
     return "\n".join(lines) + "\n"
 
 
@@ -189,7 +200,17 @@ class SessionActor:
         if self._exec_lock.locked():
             return {"ok": False, "skipped": True, "reason": "busy"}
         async with self._exec_lock:
-            return await asyncio.get_running_loop().run_in_executor(self._io_pool, self._run_silent_sync, code, origin, timeout_sec)
+            fut = asyncio.get_running_loop().run_in_executor(self._io_pool, self._run_silent_sync, code, origin, timeout_sec)
+            try:
+                return await asyncio.shield(fut)
+            except asyncio.CancelledError:
+                # Hold _exec_lock until the worker thread actually exits so ColabRuntime is never used concurrently.
+                while not fut.done():
+                    try:
+                        await asyncio.shield(fut)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
     def _execute_sync(
         self,
@@ -246,7 +267,9 @@ class SessionActor:
                 try:
                     os.makedirs(save_images_dir, exist_ok=True)
                     ext = "png" if evt.get("imageMime") == "image/png" else "jpg"
-                    fpath = os.path.join(save_images_dir, f"{self.name}_{run_id}_{len(saved_images) + 1}.{ext}")
+                    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "-", self.name).strip(".-") or "session"
+                    safe_rid = re.sub(r"[^A-Za-z0-9._-]+", "-", run_id).strip(".-") or "run"
+                    fpath = os.path.join(save_images_dir, f"{safe_name}_{safe_rid}_{len(saved_images) + 1}.{ext}")
                     with open(fpath, "wb") as img_f:
                         img_f.write(base64.b64decode(evt["imageData"]))
                     evt["savedPath"] = fpath
@@ -434,10 +457,20 @@ class SessionActor:
 
     async def execute(self, **kwargs: Any) -> Dict[str, Any]:
         async with self._exec_lock:
-            return await asyncio.get_running_loop().run_in_executor(
+            fut = asyncio.get_running_loop().run_in_executor(
                 self._exec_pool,
                 lambda: self._execute_sync(**kwargs),
             )
+            try:
+                return await asyncio.shield(fut)
+            except asyncio.CancelledError:
+                self._interrupt_sync()
+                while not fut.done():
+                    try:
+                        await asyncio.shield(fut)
+                    except asyncio.CancelledError:
+                        continue
+                raise
 
     def _interrupt_sync(self) -> Dict[str, Any]:
         with self._runtime_lock:

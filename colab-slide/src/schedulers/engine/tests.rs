@@ -107,7 +107,7 @@ impl RuntimeEngine {
         });
         let (eng, dir) = make_engine("q400", Arc::clone(&fb));
         let q = eng.queues.enqueue(Some("demo"), &[json!({"gpu":"H100"}), json!({"gpu":"T4"})], "fallback", 10, 5, None, None);
-        let done = eng.queues.wait_for_terminal(q["queueId"].as_str().unwrap(), Duration::from_secs(5)).unwrap();
+        let done = eng.queues.wait_for_terminal(q["queueId"].as_str().unwrap(), Duration::from_secs(5), None).unwrap();
         assert_eq!(done["status"], "succeeded");
         assert_eq!(done["candidates"][0]["status"], "skipped_400");
         assert_eq!(done["candidates"][1]["status"], "allocated");
@@ -130,10 +130,10 @@ impl RuntimeEngine {
         let (eng, dir) = make_engine("q412", Arc::clone(&fb));
         let q = eng.queues.enqueue(Some("p412"), &[json!({"gpu":"T4"})], "queue", 10, 5, None, None);
         let qid = q["queueId"].as_str().unwrap().to_owned();
-        let paused = eng.queues.wait_for_terminal(&qid, Duration::from_secs(5)).unwrap();
+        let paused = eng.queues.wait_for_terminal(&qid, Duration::from_secs(5), None).unwrap();
         assert_eq!(paused["status"], "paused_412");
         assert!(eng.queues.resume(&qid).is_some());
-        let done = eng.queues.wait_for_terminal(&qid, Duration::from_secs(5)).unwrap();
+        let done = eng.queues.wait_for_terminal(&qid, Duration::from_secs(5), None).unwrap();
         assert_eq!(done["status"], "succeeded");
         eng.shutdown();
         let _ = fs::remove_dir_all(&dir);
@@ -194,7 +194,7 @@ impl RuntimeEngine {
             thread::sleep(Duration::from_millis(10));
         }
         assert!(eng.jobs.cancel(&jid));
-        let done = eng.jobs.wait_for_terminal(&jid, Duration::from_secs(5)).unwrap();
+        let done = eng.jobs.wait_for_terminal(&jid, Duration::from_secs(5), None).unwrap();
         assert_eq!(done["status"], "cancelled");
         let stop_deadline = Instant::now() + Duration::from_secs(3);
         while Instant::now() < stop_deadline {
@@ -229,6 +229,18 @@ impl RuntimeEngine {
         let st = eng.keep_alive.get("s1").unwrap();
         assert_eq!(st["enabled"], false);
         assert_eq!(st["consecutiveFailures"], 3);
+
+        // New session defaults to ON; explicit OFF persists across hydrate and is never overwritten.
+        eng.keep_alive.ensure_default_enabled("s-new");
+        assert_eq!(eng.keep_alive.get("s-new").unwrap()["enabled"], true);
+        eng.keep_alive.configure("s-new", false, None, None, None, None);
+        eng.keep_alive.ensure_default_enabled("s-new");
+        assert_eq!(eng.keep_alive.get("s-new").unwrap()["enabled"], false);
+        let saved = std::collections::BTreeMap::from([("s-off".to_owned(), json!({ "enabled": false, "mode": "kernel" }))]);
+        eng.keep_alive.hydrate(&saved);
+        eng.keep_alive.ensure_default_enabled("s-off");
+        assert_eq!(eng.keep_alive.get("s-off").unwrap()["enabled"], false);
+
         eng.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

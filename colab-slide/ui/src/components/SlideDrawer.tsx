@@ -1,50 +1,49 @@
 import { Button } from "../kit";
-import { useEffect } from "preact/hooks";
-import { drawerAnimateSig, drawerTabSig } from "../state";
-import { FilesPanel } from "./FilesPanel";
-import { MetricsPanel } from "./MetricsPanel";
-import { QueuePanel } from "./QueuePanel";
+import { CloseIcon } from "../icons";
+import { drawerTabSig } from "../state";
+import { LaunchPanel } from "./LaunchPanel";
+import { SettingsPanel } from "./SettingsPanel";
+import { UsagePanel } from "./UsagePanel";
 
 const TITLES = {
-  queue: "Queue, Profiles & Jobs",
-  files: "Remote Files",
-  metrics: "Metrics & Config",
+  launch: "Launch, Profiles & Jobs",
+  usage: "CCU Usage & Trend",
+  settings: "Settings & Diagnostics",
 } as const;
 
 export function SlideDrawer() {
   const tab = drawerTabSig.value;
-  const animate = drawerAnimateSig.value;
-
-  useEffect(() => {
-    if (!drawerAnimateSig.value) {
-      const id = window.requestAnimationFrame(() => {
-        drawerAnimateSig.value = true;
-      });
-      return () => window.cancelAnimationFrame(id);
-    }
-  }, []);
-
   if (!tab) return null;
 
   return (
     <>
       <div
-        class={`drawer-backdrop orbit-flat-scrim${animate ? "" : " no-enter"}`}
+        class="drawer-backdrop orbit-flat-scrim"
         onClick={() => (drawerTabSig.value = null)}
       />
       <aside
-        class={`slide-drawer orbit-flat-drawer${animate ? "" : " no-enter"}`}
+        class="slide-drawer orbit-flat-drawer"
         role="dialog"
         aria-label={TITLES[tab]}
       >
         <div class="drawer-head">
           <span class="drawer-title">{TITLES[tab]}</span>
-          <Button variant="ghost" iconOnly size="xs" onClick={() => (drawerTabSig.value = null)} title="Close drawer" aria-label="Close drawer">✕</Button>
+          <Button
+            variant="ghost"
+            iconOnly
+            size="xs"
+            class="cell-icon-btn"
+            onClick={() => (drawerTabSig.value = null)}
+            title="Close drawer"
+            aria-label="Close drawer"
+          >
+            <CloseIcon size={13} />
+          </Button>
         </div>
         <div class="drawer-scroll">
-          {tab === "queue" && <QueuePanel />}
-          {tab === "files" && <FilesPanel />}
-          {tab === "metrics" && <MetricsPanel />}
+          {tab === "launch" && <LaunchPanel />}
+          {tab === "usage" && <UsagePanel />}
+          {tab === "settings" && <SettingsPanel />}
         </div>
       </aside>
     </>

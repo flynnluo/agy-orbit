@@ -271,15 +271,16 @@ impl ShimClient {
                         if trimmed.is_empty() {
                             continue;
                         }
+                        let safe = crate::util::redact_secrets(trimmed);
                         if let Ok(mut g) = state_err.lock() {
                             if g.generation == gen {
-                                g.recent_stderr.push_back(trimmed.to_owned());
+                                g.recent_stderr.push_back(safe.clone());
                                 while g.recent_stderr.len() > MAX_RECENT_STDERR {
                                     g.recent_stderr.pop_front();
                                 }
                             }
                         }
-                        eprintln!("[colab-slide] {trimmed}");
+                        eprintln!("[colab-slide] {safe}");
                     }
                 })
                 .ok();
@@ -309,14 +310,16 @@ impl ShimClient {
                                     continue;
                                 }
                                 if let Some(id) = msg.get("id").and_then(Value::as_u64) {
+                                    let ok = msg.get("ok").and_then(Value::as_bool).unwrap_or(false);
                                     let entry = state_out.lock().ok().and_then(|mut g| {
-                                        g.completed_any_rpc = true;
-                                        g.consecutive_fast_exits = 0;
-                                        g.next_allowed_spawn_ms = 0;
+                                        if ok {
+                                            g.completed_any_rpc = true;
+                                            g.consecutive_fast_exits = 0;
+                                            g.next_allowed_spawn_ms = 0;
+                                        }
                                         g.pending.remove(&id)
                                     });
                                     if let Some(p) = entry {
-                                        let ok = msg.get("ok").and_then(Value::as_bool).unwrap_or(false);
                                         if ok {
                                             p.resolve(Ok(msg.get("result").cloned().unwrap_or_else(|| json!({}))));
                                         } else {
@@ -454,28 +457,31 @@ impl ShimClient {
     }
 
     pub fn shutdown(&self) {
-        let (child_opt, pending_ack) = {
+        let (child_opt, pending_ack, sent_ok) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.closing {
                 return;
             }
             st.closing = true;
             let ack = Arc::new(PendingRpc::new());
+            let mut sent_ok = false;
             if st.stdin.is_some() {
                 let id = st.next_id;
                 st.next_id += 1;
                 st.pending.insert(id, Arc::clone(&ack));
                 let line = format!("{}\n", json!({ "id": id, "method": "shutdown", "params": {} }));
                 if let Some(stdin) = st.stdin.as_mut() {
-                    let _ = stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush());
+                    sent_ok = stdin.write_all(line.as_bytes()).and_then(|()| stdin.flush()).is_ok();
                 }
             }
-            (st.child.clone(), ack)
+            (st.child.clone(), ack, sent_ok)
         };
         if child_opt.is_none() {
             return;
         }
-        let _ = pending_ack.wait(2_500, None);
+        if sent_ok {
+            let _ = pending_ack.wait(2_500, None);
+        }
         if let Ok(mut st) = self.state.lock() {
             st.stdin = None;
         }

@@ -37,7 +37,6 @@ pub struct QueueScheduler {
     cb: Arc<QueueCallbacks>,
     state: Arc<Mutex<QueueState>>,
     cv: Arc<Condvar>,
-    sleep_override: Option<Arc<dyn Fn(Duration, &AtomicBool) + Send + Sync>>,
 }
 
 impl QueueScheduler {
@@ -51,15 +50,10 @@ impl QueueScheduler {
                 closing: false,
             })),
             cv: Arc::new(Condvar::new()),
-            sleep_override: None,
         })
     }
 
     pub(super) fn sleep_cancellable(&self, dur: Duration, flag: &AtomicBool) {
-        if let Some(ref custom) = self.sleep_override {
-            custom(dur, flag);
-            return;
-        }
         let deadline = Instant::now() + dur;
         let mut g = self.state.lock().unwrap_or_else(|e| e.into_inner());
         while !flag.load(Ordering::SeqCst) && !g.closing {
@@ -291,15 +285,24 @@ impl QueueScheduler {
         }
     }
 
-    pub fn wait_for_terminal(&self, queue_id: &str, timeout: Duration) -> Result<Value, String> {
+    pub fn wait_for_terminal(
+        &self,
+        queue_id: &str,
+        timeout: Duration,
+        cancel: Option<&crate::mcp_stdio::CancelToken>,
+    ) -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
+        let _cguard = cancel.map(|c| c.register_condvar(&self.cv));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             let Some(t) = st.tasks.get(queue_id) else {
                 return Err(format!("Queue task not found: {queue_id}"));
             };
             let status = t.get("status").and_then(Value::as_str).unwrap_or("");
-            if TERMINAL_OR_PAUSED.contains(&status) || st.closing {
+            if TERMINAL_OR_PAUSED.contains(&status)
+                || st.closing
+                || cancel.is_some_and(crate::mcp_stdio::CancelToken::is_cancelled)
+            {
                 return Ok(t.clone());
             }
             let now = Instant::now();
@@ -326,10 +329,17 @@ impl QueueScheduler {
 
     fn spawn(self: &Arc<Self>, queue_id: String) {
         let me = Arc::clone(self);
-        thread::Builder::new()
+        let qid_bg = queue_id.clone();
+        if let Err(err) = thread::Builder::new()
             .name(format!("cs-queue-{queue_id}"))
-            .spawn(move || me.run_task(&queue_id))
-            .ok();
+            .spawn(move || me.run_task(&qid_bg))
+        {
+            self.mutate_and_emit(&queue_id, |_, t| {
+                t["status"] = json!("failed");
+                t["error"] = json!(format!("Failed to spawn queue thread: {err}"));
+                t["updatedAt"] = json!(now_ms());
+            });
+        }
     }
 
     pub(super) fn mutate_and_emit<F: FnOnce(&mut QueueState, &mut Value)>(&self, queue_id: &str, f: F) -> Option<Value> {

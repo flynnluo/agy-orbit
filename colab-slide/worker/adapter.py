@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 import importlib.metadata
-import json
 import os
 from pathlib import Path
 import re
@@ -12,26 +11,18 @@ import shutil
 import sys
 import threading
 import time
-from typing import Any, Callable, Dict, List, Optional, Tuple
-import urllib.error
+from typing import Any, Callable, Dict, List, Optional, Set, Tuple
 import urllib.parse
-import urllib.request
 import uuid
-
-import requests
 
 from colab_cli.auth import AuthProvider, get_credentials
 from colab_cli.client import (
     Accelerator,
     Client,
     ColabRequestError,
-    HIGH_MEM_ONLY_ACCELERATORS,
-    PostAssignmentResponse,
     Prod,
     Shape,
-    TooManyAssignmentsError,
     Variant,
-    resolve_assign_shape,
     shape_display_label,
 )
 from colab_cli.common import TOKEN_REFRESH_MARGIN
@@ -422,7 +413,9 @@ class ColabAdapter:
         target = next((a for a in assignments if a.endpoint == endpoint), None)
         if target is None:
             return {"ok": False, "error": f"Server assignment '{endpoint}' not found."}
-        chosen_name = (name or f"adopted-{uuid.uuid4().hex[:6]}").strip()
+        chosen_name = (name if name is not None else f"adopted-{uuid.uuid4().hex[:6]}").strip()
+        if not chosen_name:
+            chosen_name = f"adopted-{uuid.uuid4().hex[:6]}"
         s = SessionState(
             name=chosen_name,
             token=target.runtime_proxy_info.token,
@@ -452,31 +445,31 @@ class ColabAdapter:
         gpu: Optional[str] = None,
         tpu: Optional[str] = None,
         high_mem: bool = False,
-    ) -> Tuple[Variant, Accelerator, Shape, str]:
+    ) -> Tuple[Variant, Accelerator, Shape, Optional[str]]:
         from assign_ops import resolve_candidate
         return resolve_candidate(gpu=gpu, tpu=tpu, high_mem=high_mem)
 
     def _try_reconcile_assignment(
         self,
+        client: Client,
         *,
         name: str,
-        client: Client,
-        variant: Variant,
-        accelerator: Accelerator,
-        shape: Shape,
-        before_endpoints: Set[str],
-        notebook_hash: Optional[str],
+        known_before: Set[str],
+        expected_accelerator: str,
+        warning: Optional[str],
+        reason: str,
+        cancel_flag: Optional[threading.Event] = None,
     ) -> Optional[Dict[str, Any]]:
         from assign_ops import try_reconcile_assignment
         return try_reconcile_assignment(
             self,
+            client,
             name=name,
-            client=client,
-            variant=variant,
-            accelerator=accelerator,
-            shape=shape,
-            before_endpoints=before_endpoints,
-            notebook_hash=notebook_hash,
+            known_before=known_before,
+            expected_accelerator=expected_accelerator,
+            warning=warning,
+            reason=reason,
+            cancel_flag=cancel_flag,
         )
 
     def assign_once(
@@ -488,6 +481,7 @@ class ColabAdapter:
         high_mem: bool = False,
         before_endpoints: Optional[List[str]] = None,
         notebook_hash: Optional[str] = None,
+        cancel_flag: Optional[threading.Event] = None,
     ) -> Dict[str, Any]:
         from assign_ops import assign_once as _assign_once
         return _assign_once(
@@ -498,6 +492,7 @@ class ColabAdapter:
             high_mem=high_mem,
             before_endpoints=before_endpoints,
             notebook_hash=notebook_hash,
+            cancel_flag=cancel_flag,
         )
 
     def stop_session(
@@ -536,6 +531,11 @@ class ColabAdapter:
         with self._lock:
             for local_name, local_s in list(self._store.list().items()):
                 if local_s.endpoint == endpoint:
+                    if shutdown_kernel_fn:
+                        try:
+                            shutdown_kernel_fn(local_name, local_s)
+                        except Exception:
+                            pass
                     self._store.remove(local_name)
         self._history.log_event(endpoint, "session_terminated", {"reason": reason})
         return {"ok": True, "name": None, "endpoint": endpoint}

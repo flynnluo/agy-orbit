@@ -1,7 +1,8 @@
 /* Colab Slide domain tokens layered on native AGY spec/design-tokens.css */
 
 :root {
-  --cs-track: color-mix(in srgb, var(--agy-fg) 9%, transparent);
+  --cs-accent: #d97706;
+  --cs-track: color-mix(in srgb, var(--agy-fg) 14%, transparent);
   --cs-ok-bar: color-mix(in srgb, var(--agy-ok-fg) 88%, var(--agy-bg));
   --cs-ok-border: color-mix(in srgb, var(--agy-ok-fg) 38%, transparent);
   --cs-warn-border: color-mix(in srgb, var(--agy-warn-fg) 34%, transparent);
@@ -36,8 +37,8 @@ textarea:focus-visible {
 }
 
 .grow { flex: 1 1 auto; min-width: 0; }
-.muted { color: var(--agy-fg-3); }
-.xs-txt { font-size: 11px; }
+.muted { color: var(--agy-fg-2); }
+.xs-txt { font-size: 11.5px; }
 .tabular { font-variant-numeric: tabular-nums; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .row-gap { display: inline-flex; align-items: center; gap: 4px; }

@@ -133,7 +133,6 @@ impl RuntimeEngine {
                     }
                 }
             }
-            st.assign_snapshots.remove(&sname);
             st.sync_epoch += 1;
             st.last_probe_at = now_ms();
         }
@@ -141,10 +140,10 @@ impl RuntimeEngine {
 
         if let Some(pmeta) = task.get("profileMeta").and_then(Value::as_object) {
             if let Some(ka) = pmeta.get("keepAlive").and_then(Value::as_object) {
-                if ka.get("enabled").and_then(Value::as_bool) == Some(true) {
+                if let Some(en) = ka.get("enabled").and_then(Value::as_bool) {
                     self.keep_alive.configure(
                         &sname,
-                        true,
+                        en,
                         ka.get("mode").and_then(Value::as_str),
                         ka.get("intervalMin").and_then(Value::as_i64),
                         ka.get("maxHours").and_then(Value::as_f64),
@@ -376,6 +375,14 @@ impl RuntimeEngine {
                     let orphans_snap = st.orphans.clone();
                     st.control_in_flight = false;
                     drop(st);
+                    let synced_names: Vec<String> = upserted
+                        .iter()
+                        .filter_map(|s| s.get("name").and_then(Value::as_str).map(str::to_owned))
+                        .collect();
+                    // Enable default keep-alive before emitting session_updated so listeners see final state.
+                    for nm in synced_names {
+                        self.keep_alive.ensure_default_enabled(&nm);
+                    }
                     for s in upserted {
                         self.bus.emit("session_updated", s);
                     }
@@ -419,7 +426,7 @@ impl RuntimeEngine {
     }
 
     fn evaluate_low_ccu_guard(&self, balance: f64, assignments: i64) {
-        let (warn_th, auto_en, auto_th, should_warn, should_stop) = {
+        let (warn_th, should_warn, should_stop) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let warn_th = st.settings.get("lowCcuWarnThreshold").and_then(Value::as_f64).unwrap_or(10.0);
             let auto_en = st.settings.get("lowCcuAutoStopEnabled").and_then(Value::as_bool) == Some(true);
@@ -429,7 +436,7 @@ impl RuntimeEngine {
             if should_warn {
                 st.last_low_ccu_alert_at = now;
             }
-            let should_stop = if auto_en && assignments > 0 && balance <= auto_th && !st.auto_stop_triggered {
+            let should_stop = if auto_en && (assignments > 0 || self.has_active_work()) && balance <= auto_th && !st.auto_stop_triggered {
                 st.auto_stop_triggered = true;
                 true
             } else {
@@ -438,9 +445,8 @@ impl RuntimeEngine {
                 }
                 false
             };
-            (warn_th, auto_en, auto_th, should_warn, should_stop)
+            (warn_th, should_warn, should_stop)
         };
-        let _ = (auto_en, auto_th);
         if should_warn {
             self.push_alert("warning", "low_ccu", &format!("Low Colab CCU balance: {balance:.2} (threshold {warn_th})."));
         }

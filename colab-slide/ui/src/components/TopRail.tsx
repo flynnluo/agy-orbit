@@ -1,107 +1,80 @@
-import { Button, SegmentedTabs, type TabOption } from "../kit";
-import { isActiveQueue } from "../format";
-import { CheckIcon, Logo, RefreshIcon } from "../icons";
+import { Button } from "../kit";
+import { balanceLevel, isActiveQueue, runwayLevel, type Tone } from "../format";
+import { CheckIcon, GearIcon, Logo, RefreshIcon } from "../icons";
 import {
-  activeSessionSig,
-  confirmStopAllSig,
   drawerTabSig,
-  ensureSelectedSessions,
-  loadFiles,
   loadOverview,
   overviewSig,
   refreshDoneSig,
   refreshingSig,
-  splitEnabledSig,
-  stopAllSessions,
-  wideLayoutSig,
   type DrawerTab,
 } from "../state";
 
 export function TopRail() {
   const ov = overviewSig.value;
   const usage = ov?.usage;
-  const sessions = ov?.sessions || [];
-  const orphans = ov?.orphans || [];
+  const settings = ov?.settings;
   const activeQueues = (ov?.queues || []).filter(isActiveQueue).length;
-  const wide = wideLayoutSig.value;
+  const activeJobs = (ov?.jobs || []).filter((j) => !["completed", "failed", "cancelled"].includes(j.status)).length;
+  const launchCount = activeQueues + activeJobs;
   const drawer = drawerTabSig.value;
   const refreshing = refreshingSig.value;
   const refreshDone = refreshDoneSig.value;
-  const hasStopTarget = sessions.length > 0 || orphans.length > 0;
+
+  const bal = usage?.ok && typeof usage.balance === "number" ? usage.balance : null;
+  const rate = usage?.ok && typeof usage.rateHourly === "number" ? usage.rateHourly : 0;
+  const balLvl = settings ? balanceLevel(bal, settings) : { tone: "muted" as Tone, tag: "N/A" };
+  const runLvl = runwayLevel(usage?.estimatedHours, Boolean(usage?.ok));
 
   const toggleDrawer = (tab: Exclude<DrawerTab, null>) => {
     drawerTabSig.value = drawer === tab ? null : tab;
-    if (drawerTabSig.value === "files" && activeSessionSig.value) {
-      void loadFiles();
-    }
   };
 
-  const navOptions: Array<TabOption<string>> = [
-    {
-      value: "queue",
-      title: "Queue, Profiles & Jobs",
-      label: (
-        <>
-          Queue{activeQueues > 0 ? <span class="pill-count">{activeQueues}</span> : null}
-        </>
-      ),
-    },
-    {
-      value: "files",
-      title: "Remote Files",
-      disabled: !activeSessionSig.value,
-      label: "Files",
-    },
-    {
-      value: "metrics",
-      title: "CCU Metrics & Config",
-      label: "Metrics",
-    },
-  ];
-
   return (
-    <header class="top-rail orbit-flat-bar">
+    <header class="top-header orbit-flat-bar">
       <div class="top-brand-area">
         <Logo size={18} />
         <span class="brand-name">Colab Slide</span>
-        {usage?.ok ? (
-          <span class="ccu-pill" title="CCU balance · burn rate · estimated runway">
-            <span class="ccu-bal">{usage.balance?.toFixed(2)}</span>
-            <span class="sep">·</span>
-            <span class="ccu-rate">{usage.rateHourly?.toFixed(2)}/h</span>
-            <span class="sep">·</span>
-            <span class="ccu-est">{usage.estimatedHours != null ? `${usage.estimatedHours.toFixed(1)}h` : "∞"}</span>
-          </span>
-        ) : (
-          <span class="ccu-pill muted">CCU —</span>
-        )}
       </div>
 
-      <SegmentedTabs
-        class="top-nav-area"
-        ariaLabel="Workspace drawers"
-        options={navOptions}
-        value={drawer ?? ""}
-        onChange={(tab) => toggleDrawer(tab as Exclude<DrawerTab, null>)}
-      />
+      <div class="top-header-right">
+        <button
+          type="button"
+          class={`ccu-pill ${drawer === "usage" ? "active" : ""}`}
+          aria-pressed={drawer === "usage"}
+          onClick={() => toggleDrawer("usage")}
+          title={`CCU balance (${balLvl.tag}) · burn rate · runway (${runLvl.tag})`}
+        >
+          {usage?.ok ? (
+            <>
+              <span class={`ccu-bal tone-${balLvl.tone}`}>{usage.balance?.toFixed(2)}</span>
+              <span class="sep">·</span>
+              <span class={`ccu-rate ${rate > 0 ? "is-active" : ""}`}>{rate.toFixed(2)}/h</span>
+              <span class="sep ccu-est">·</span>
+              <span class={`ccu-est tone-${runLvl.tone}`}>
+                {usage.estimatedHours != null ? `${usage.estimatedHours.toFixed(1)}h` : "∞"}
+              </span>
+            </>
+          ) : (
+            <span>CCU —</span>
+          )}
+        </button>
 
-      <div class="top-util-area">
-        {wide && sessions.length >= 2 && (
-          <Button
-            variant="ghost"
-            size="sm"
-            active={splitEnabledSig.value}
-            onClick={() => {
-              splitEnabledSig.value = !splitEnabledSig.value;
-              if (splitEnabledSig.value) ensureSelectedSessions();
-            }}
-            title="Toggle 2-pane split view"
-          >
-            Split
-          </Button>
-        )}
         <Button
-          variant="ghost"
+          variant="subtle"
+          size="sm"
+          active={drawer === "launch"}
+          class="top-launch-btn"
+          aria-pressed={drawer === "launch"}
+          onClick={() => toggleDrawer("launch")}
+          title="Launch on Web, adopt orphan, jobs, profiles & CLI queue"
+        >
+          <span>Launch</span>
+          {launchCount > 0 ? <span class="pill-count">{launchCount}</span> : null}
+        </Button>
+
+        <Button
+          variant="subtle"
           iconOnly
           size="sm"
           class={refreshDone ? "orbit-btn-done" : undefined}
@@ -116,26 +89,20 @@ export function TopRail() {
             <RefreshIcon size={13} class={refreshing ? "orbit-spin-smooth" : undefined} />
           )}
         </Button>
-      </div>
 
-      {hasStopTarget && (
-        <div class="top-danger-area">
-          {confirmStopAllSig.value ? (
-            <span class="confirm-inline">
-              <Button variant="danger" size="xs" onClick={() => void stopAllSessions()}>
-                Confirm Stop
-              </Button>
-              <Button variant="ghost" size="xs" onClick={() => (confirmStopAllSig.value = false)} aria-label="Cancel stop all">
-                ✕
-              </Button>
-            </span>
-          ) : (
-            <Button variant="ghost" size="sm" tone="danger" onClick={() => (confirmStopAllSig.value = true)}>
-              Stop All
-            </Button>
-          )}
-        </div>
-      )}
+        <Button
+          variant="subtle"
+          iconOnly
+          size="sm"
+          active={drawer === "settings"}
+          aria-pressed={drawer === "settings"}
+          onClick={() => toggleDrawer("settings")}
+          title="Settings & Diagnostics"
+          aria-label="Settings & Diagnostics"
+        >
+          <GearIcon size={14} />
+        </Button>
+      </div>
     </header>
   );
 }

@@ -14,14 +14,40 @@ impl RuntimeEngine {
     }
 
     pub fn stop_session(&self, name: Option<&str>, endpoint: Option<&str>, reason: &str) -> Value {
-        let key = name.or(endpoint).unwrap_or("").to_owned();
-        if !key.is_empty() {
+        let mut keys = Vec::new();
+        if let Some(n) = name.filter(|s| !s.is_empty()) {
+            keys.push(format!("n:{n}"));
+        }
+        if let Some(ep) = endpoint.filter(|s| !s.is_empty()) {
+            keys.push(format!("e:{ep}"));
+        }
+        {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
-            if !st.stop_in_flight.insert(key.clone()) {
+            // Also alias name <-> endpoint so concurrent stops by name vs endpoint collide safely.
+            if let Some(n) = name.filter(|s| !s.is_empty()) {
+                if let Some(ep) = st.sessions.get(n).and_then(|v| v.get("endpoint")).and_then(Value::as_str) {
+                    let ek = format!("e:{ep}");
+                    if !keys.contains(&ek) {
+                        keys.push(ek);
+                    }
+                }
+            }
+            if let Some(ep) = endpoint.filter(|s| !s.is_empty()) {
+                for (sn, sv) in &st.sessions {
+                    if sv.get("endpoint").and_then(Value::as_str) == Some(ep) {
+                        let nk = format!("n:{sn}");
+                        if !keys.contains(&nk) {
+                            keys.push(nk);
+                        }
+                    }
+                }
+            }
+            if keys.iter().any(|k| st.stop_in_flight.contains(k)) {
                 return json!({ "ok": false, "skipped": true, "reason": "stop_in_flight" });
             }
-            st.sync_epoch += 1;
-        } else if let Ok(mut st) = self.state.lock() {
+            for k in &keys {
+                st.stop_in_flight.insert(k.clone());
+            }
             st.sync_epoch += 1;
         }
 
@@ -46,8 +72,8 @@ impl RuntimeEngine {
                     st.sessions.remove(cn);
                     st.probes.remove(cn);
                 }
-                if !key.is_empty() {
-                    st.stop_in_flight.remove(&key);
+                for k in &keys {
+                    st.stop_in_flight.remove(k);
                 }
                 (cleared, st.orphans.clone())
             };
@@ -73,9 +99,11 @@ impl RuntimeEngine {
                 ),
             );
         } else {
-            if !key.is_empty() {
+            if !keys.is_empty() {
                 if let Ok(mut st) = self.state.lock() {
-                    st.stop_in_flight.remove(&key);
+                    for k in &keys {
+                        st.stop_in_flight.remove(k);
+                    }
                 }
             }
             self.store.append_log(
@@ -270,18 +298,21 @@ impl RuntimeEngine {
     }
 
     pub fn update_settings(&self, patch: &Map<String, Value>) -> Value {
-        let (nxt, auth, pub_api) = {
+        let (nxt, auth, pub_api, backend_changed) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let prev_auth = st.settings.get("authProvider").and_then(Value::as_str).unwrap_or("oauth2").to_owned();
+            let prev_pub = st.settings.get("publicApi").and_then(Value::as_bool);
             let nxt = normalize_settings_patch(&st.settings, patch);
+            let next_auth = nxt.get("authProvider").and_then(Value::as_str).unwrap_or("oauth2").to_owned();
+            let next_pub = nxt.get("publicApi").and_then(Value::as_bool);
             st.settings = nxt.clone();
-            (
-                nxt.clone(),
-                nxt.get("authProvider").and_then(Value::as_str).unwrap_or("oauth2").to_owned(),
-                nxt.get("publicApi").and_then(Value::as_bool),
-            )
+            (nxt.clone(), next_auth.clone(), next_pub, next_auth != prev_auth || next_pub != prev_pub)
         };
         self.store.save_settings(&nxt);
-        let _ = self.backend.configure(&auth, pub_api);
+        // Avoid eagerly spawning the Python shim on unrelated UI edits (e.g. queueBuilder chips).
+        if backend_changed {
+            let _ = self.backend.configure(&auth, pub_api);
+        }
         self.bus.emit("settings_updated", nxt.clone());
         nxt
     }

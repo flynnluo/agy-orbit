@@ -123,7 +123,7 @@ fn mcp_gateway_runs_native_engine_and_bridges_slim_mock_shim() {
     let init = client.call("initialize", json!({ "protocolVersion": "2025-06-18" }));
     assert_eq!(init["protocolVersion"], "2025-06-18");
     assert_eq!(init["serverInfo"]["name"], "colab-slide");
-    assert_eq!(init["serverInfo"]["version"], "0.0.0");
+    assert_eq!(init["serverInfo"]["version"], env!("CARGO_PKG_VERSION"));
 
     let init_fb = client.call("initialize", json!({ "protocolVersion": "1999-01-01" }));
     assert_eq!(init_fb["protocolVersion"], "2025-03-26");

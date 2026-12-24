@@ -255,10 +255,24 @@ impl JobRunner {
         let poll_iv = opts.poll_interval_sec;
         let max_w = opts.max_wait_min;
         let env_vars = opts.env_vars;
-        thread::Builder::new()
+        let jid_bg = jid.clone();
+        if let Err(err) = thread::Builder::new()
             .name(format!("cs-job-{jid}"))
-            .spawn(move || me.run_job(&jid, poll_iv, max_w, env_vars))
-            .ok();
+            .spawn(move || me.run_job(&jid_bg, poll_iv, max_w, env_vars))
+        {
+            let (snap, all) = {
+                let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let now = now_ms();
+                let entry = st.jobs.get_mut(&jid).unwrap();
+                entry["status"] = json!("failed");
+                entry["error"] = json!(format!("Failed to spawn job worker thread: {err}"));
+                entry["finishedAt"] = json!(now);
+                entry["updatedAt"] = json!(now);
+                (entry.clone(), Self::list_locked(&st))
+            };
+            self.emit_job(snap, all);
+            return Err(format!("Failed to spawn job worker thread: {err}"));
+        }
         Ok(job)
     }
 
@@ -307,15 +321,24 @@ impl JobRunner {
         true
     }
 
-    pub fn wait_for_terminal(&self, job_id: &str, timeout: Duration) -> Result<Value, String> {
+    pub fn wait_for_terminal(
+        &self,
+        job_id: &str,
+        timeout: Duration,
+        cancel: Option<&crate::mcp_stdio::CancelToken>,
+    ) -> Result<Value, String> {
         let deadline = Instant::now() + timeout;
+        let _cguard = cancel.map(|c| c.register_condvar(&self.cv));
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         loop {
             let Some(j) = st.jobs.get(job_id) else {
                 return Err(format!("Job not found: {job_id}"));
             };
             let status = j.get("status").and_then(Value::as_str).unwrap_or("");
-            if TERMINAL_STATES.contains(&status) || st.closing {
+            if TERMINAL_STATES.contains(&status)
+                || st.closing
+                || cancel.is_some_and(crate::mcp_stdio::CancelToken::is_cancelled)
+            {
                 return Ok(j.clone());
             }
             let now = Instant::now();

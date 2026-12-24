@@ -22,22 +22,29 @@ export async function openNotebook(
   path?: string,
 ): Promise<void> {
   const prev = notebooksSig.value[sessionName];
-  notebooksSig.value = {
-    ...notebooksSig.value,
-    [sessionName]: {
-      location: location === "remote" ? "remote" : "local",
-      path: path || prev?.path || "",
-      hash: prev?.hash || "",
-      mtimeMs: prev?.mtimeMs || 0,
-      doc: prev?.doc || { nbformat: 4, nbformatMinor: 5, metadata: {}, cells: [] },
-      dirty: false,
-      saving: false,
-      loading: true,
-      runningCellId: null,
-      conflict: null,
-      error: null,
-    },
-  };
+  if (prev) {
+    notebooksSig.value = {
+      ...notebooksSig.value,
+      [sessionName]: { ...prev, loading: true, conflict: null, error: null },
+    };
+  } else {
+    notebooksSig.value = {
+      ...notebooksSig.value,
+      [sessionName]: {
+        location: location === "remote" ? "remote" : "local",
+        path: path || "",
+        hash: "",
+        mtimeMs: 0,
+        doc: { nbformat: 4, nbformatMinor: 5, metadata: {}, cells: [] },
+        dirty: false,
+        saving: false,
+        loading: true,
+        runningCellId: null,
+        conflict: null,
+        error: null,
+      },
+    };
+  }
   try {
     const res = await callUiAction<NotebookOpenResult>(
       "notebook_open",
@@ -95,6 +102,7 @@ export async function saveNotebook(
     showToast("Bind a local or remote .ipynb path first.");
     return false;
   }
+  const snapshotDoc = cur.doc;
   notebooksSig.value = {
     ...notebooksSig.value,
     [sessionName]: { ...cur, saving: true, error: null },
@@ -106,7 +114,7 @@ export async function saveNotebook(
         sessionName,
         location: targetLoc,
         path: targetPath,
-        notebook: cur.doc,
+        notebook: snapshotDoc,
         expectedHash: opts.asPath ? undefined : cur.hash || undefined,
         force: Boolean(opts.force),
       },
@@ -130,15 +138,17 @@ export async function saveNotebook(
       return false;
     }
     if (!res.ok) throw new Error(res.error || "Save failed.");
+    const latestAfterSave = notebooksSig.value[sessionName];
+    const editedDuringSave = latestAfterSave ? latestAfterSave.doc !== snapshotDoc : false;
     notebooksSig.value = {
       ...notebooksSig.value,
       [sessionName]: {
-        ...notebooksSig.value[sessionName],
+        ...(latestAfterSave || cur),
         location: res.location || targetLoc,
         path: res.path || targetPath,
         hash: res.hash || "",
         mtimeMs: res.mtimeMs || Date.now(),
-        dirty: false,
+        dirty: editedDuringSave,
         saving: false,
         conflict: null,
         error: null,
@@ -314,5 +324,3 @@ export async function runComposerCommand(sessionName: string, raw: string): Prom
   }
   await callUiAction("execute", { sessionName, code: text });
 }
-
-// ---- Delta event reducer ----

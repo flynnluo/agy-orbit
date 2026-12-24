@@ -1,4 +1,4 @@
-//! Per-session Kernel/SSH keep-alive scheduler (OFF by default).
+//! Per-session Kernel/SSH keep-alive scheduler (default ON for newly created/adopted sessions).
 
 use crate::types::now_ms;
 use serde_json::{json, Value};
@@ -53,8 +53,20 @@ impl KeepAliveScheduler {
                     val.get("maxHours").and_then(Value::as_f64),
                     val.get("stopOnExpire").and_then(Value::as_bool),
                 );
+            } else if val.is_object() {
+                if let Ok(mut st) = self.state.lock() {
+                    st.states.insert(name.clone(), val.clone());
+                }
             }
         }
+    }
+
+    /// Enable keep-alive once for newly created/adopted sessions without overriding explicit OFF.
+    pub fn ensure_default_enabled(&self, name: &str) {
+        if self.get(name).is_some() {
+            return;
+        }
+        self.configure(name, true, None, None, None, None);
     }
 
     pub fn get(&self, name: &str) -> Option<Value> {
@@ -286,12 +298,13 @@ impl KeepAliveScheduler {
                 continue;
             }
 
-            {
+            let prev_enabled_at = {
                 let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                 if !st.in_flight.insert(name.clone()) {
                     continue;
                 }
-            }
+                st.states.get(&name).and_then(|v| v.get("enabledAt").cloned())
+            };
 
             let res = (self.cb.ping)(&name, &mode);
             let done_at = now_ms();
@@ -302,6 +315,12 @@ impl KeepAliveScheduler {
                 let Some(val) = st.states.get_mut(&name) else {
                     continue;
                 };
+                // Skip writing stale ping results if the user toggled or reconfigured keep-alive mid-flight.
+                if val.get("enabled").and_then(Value::as_bool) != Some(true)
+                    || val.get("enabledAt") != prev_enabled_at.as_ref()
+                {
+                    continue;
+                }
                 let skipped_busy = res.get("skipped").and_then(Value::as_bool) == Some(true)
                     && res.get("reason").and_then(Value::as_str) == Some("busy");
                 let ok = res.get("ok").and_then(Value::as_bool) == Some(true);

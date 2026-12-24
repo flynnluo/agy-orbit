@@ -3,16 +3,13 @@
 from __future__ import annotations
 
 import json
-import os
-from pathlib import Path
-import shutil
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Optional
 import urllib.error
 import urllib.parse
 import urllib.request
 
-from colab_cli.common import TOKEN_REFRESH_MARGIN
+from colab_cli.auth import AuthProvider, get_credentials
 import adapter as adapter_mod
 
 
@@ -39,16 +36,19 @@ def run_diagnostics(adapter: Any, check_tokeninfo: bool = True) -> Dict[str, Any
     try:
         with adapter._lock:
             sess = adapter._creds
-            if sess is None:
-                sess = get_credentials(adapter.client_oauth_config, provider=adapter.auth_provider)
+            auth_provider = adapter.auth_provider
+            oauth_cfg = adapter.client_oauth_config
+        if sess is None:
+            sess = get_credentials(oauth_cfg, provider=auth_provider)
+            with adapter._lock:
                 adapter._creds = sess
-            creds = getattr(sess, "credentials", sess)
-            token = getattr(creds, "token", None)
-            if not token and hasattr(creds, "refresh"):
-                from google.auth.transport.requests import Request
+        creds = getattr(sess, "credentials", sess)
+        token = getattr(creds, "token", None)
+        if not token and hasattr(creds, "refresh"):
+            from google.auth.transport.requests import Request
 
-                creds.refresh(Request())
-                token = getattr(creds, "token", None)
+            creds.refresh(Request())
+            token = getattr(creds, "token", None)
 
         if check_tokeninfo and token:
             # POST form body so access_token is never leaked in URL query params.

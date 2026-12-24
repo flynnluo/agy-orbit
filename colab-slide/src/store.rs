@@ -233,8 +233,9 @@ impl SlideStore {
     }
 
     pub fn save_jobs(&self, jobs: &[Value]) {
-        let start = jobs.len().saturating_sub(100);
-        self.jobs.save(&Value::Array(jobs[start..].to_vec()));
+        // list_locked sorts newest-first; keep the 100 newest jobs (matching save_queues).
+        let cap = jobs.len().min(100);
+        self.jobs.save(&Value::Array(jobs[..cap].to_vec()));
     }
 
     pub fn load_keepalive(&self) -> BTreeMap<String, Value> {
@@ -347,6 +348,14 @@ mod tests {
         let log = fs::read_to_string(&store.log_path).unwrap();
         assert!(!log.contains("supersecrettoken123"));
         assert!(log.contains("REDACTED"));
+
+        // list_locked sorts newest-first; save_jobs must keep indices 0..100 (newest).
+        let jobs: Vec<Value> = (0..120).map(|i| json!({ "jobId": format!("j-{i}"), "createdAt": 1000 - i })).collect();
+        store.save_jobs(&jobs);
+        let saved = store.load_jobs();
+        assert_eq!(saved.len(), 100);
+        assert_eq!(saved[0]["jobId"], "j-0");
+        assert_eq!(saved[99]["jobId"], "j-99");
 
         let _ = fs::remove_dir_all(&dir);
     }

@@ -60,7 +60,7 @@ impl JobRunner {
             let final_q = self
                 .cb
                 .queues
-                .wait_for_terminal(&qid, Duration::from_secs(6 * 3600))?;
+                .wait_for_terminal(&qid, Duration::from_secs(6 * 3600), None)?;
             let q_status = final_q.get("status").and_then(Value::as_str).unwrap_or("");
             if matches!(q_status, "running" | "queued") {
                 self.cb.queues.cancel(&qid, Some("job_wait_timeout"));

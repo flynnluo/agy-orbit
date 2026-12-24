@@ -70,7 +70,7 @@ pub fn tool_definitions() -> Value {
         {
             "name": "colab_session",
             "title": "Manage Colab session lifecycle",
-            "description": "Allocate (new), stop, interrupt, restart kernel, or configure keep-alive (OFF by default) on Colab runtimes.",
+            "description": "Allocate (new), stop, interrupt, restart kernel, or configure keep-alive (enabled by default on new/adopted sessions) on Colab runtimes.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

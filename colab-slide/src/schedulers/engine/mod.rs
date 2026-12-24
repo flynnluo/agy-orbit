@@ -269,7 +269,7 @@ impl RuntimeEngine {
                     last_low_ccu_alert_at: 0,
                     auto_stop_triggered: false,
                 }),
-                last_viewer_poll_at: AtomicU64::new(now_ms()),
+                last_viewer_poll_at: AtomicU64::new(0),
                 stopping: Arc::new((Mutex::new(false), Condvar::new())),
                 ticker_join: Mutex::new(None),
                 queues,
@@ -344,14 +344,12 @@ impl RuntimeEngine {
                     }
                     if tick_count % 3 == 0 {
                         let viewer_active = now.saturating_sub(me.last_viewer_poll_at.load(Ordering::Relaxed)) < 35_000;
-                        let active_work = me.has_active_work();
-                        let gap = if viewer_active { 15_000 } else if active_work { 60_000 } else { 300_000 };
                         let last_sampled = {
                             let st = me.state.lock().unwrap_or_else(|e| e.into_inner());
                             st.usage.get("sampledAt").and_then(Value::as_u64).unwrap_or(0)
                         };
-                        // Only poll control plane once user or backend has been touched (lazy startup).
-                        if viewer_active && now.saturating_sub(last_sampled) >= gap {
+                        // Only poll control plane once a viewer is actively open (lazy startup).
+                        if viewer_active && now.saturating_sub(last_sampled) >= 15_000 {
                             let e = Arc::clone(&me);
                             thread::spawn(move || {
                                 let _ = e.refresh_control_plane();
@@ -462,6 +460,11 @@ impl RuntimeEngine {
     }
 
     fn upsert_session(&self, raw: Value) {
+        if let Some(name) = raw.get("name").and_then(Value::as_str) {
+            if !name.is_empty() {
+                self.keep_alive.ensure_default_enabled(name);
+            }
+        }
         let enriched = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             let enriched = self.enrich_session_locked(&st, &raw);

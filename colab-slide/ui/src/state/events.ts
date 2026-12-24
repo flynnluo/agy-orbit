@@ -31,7 +31,6 @@ import {
   clearRemovedSessionState,
   ensureSelectedSessions,
   ingestOverview,
-  loadFiles,
   loadOverview,
   loadSessionDetail,
 } from "./overview";
@@ -39,6 +38,7 @@ import {
 let eventCursor = 0;
 let pollRunning = false;
 let pollActive = false;
+let pollGen = 0;
 let tickerTimer: number | null = null;
 let visibilityBound = false;
 
@@ -86,16 +86,10 @@ function applyEvent(type: string, payload: unknown): void {
   }
   if (type === "session_removed" && ov) {
     const { name } = payload as { name: string };
-    const prevActive = activeSessionSig.value;
     const remaining = ov.sessions.filter((x) => x.name !== name);
     overviewSig.value = { ...ov, sessions: remaining };
-    clearRemovedSessionState(name, prevActive);
+    clearRemovedSessionState(name);
     ensureSelectedSessions();
-    if (remaining.length === 0 && drawerTabSig.value === "files") {
-      drawerTabSig.value = "queue";
-    } else if (prevActive === name && drawerTabSig.value === "files" && activeSessionSig.value) {
-      void loadFiles("content");
-    }
     return;
   }
   if (type === "probe_updated" && ov) {
@@ -198,6 +192,7 @@ export async function startEventLoop(): Promise<void> {
     visibilityBound = true;
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) {
+        pollGen += 1;
         pollActive = false;
         stopTicker();
       } else if (pollRunning) {
@@ -216,15 +211,18 @@ export async function startEventLoop(): Promise<void> {
 
 async function runEventLoop(): Promise<void> {
   if (pollActive) return;
+  const myGen = ++pollGen;
   pollActive = true;
-  while (pollRunning && pollActive && (typeof document === "undefined" || !document.hidden)) {
+  let backoffMs = 1500;
+  while (pollRunning && pollActive && pollGen === myGen && (typeof document === "undefined" || !document.hidden)) {
     try {
       const res = await callServerTool<PollResponse>(
         "ui_poll_events",
         { cursor: eventCursor, waitMs: 10_000 },
         25_000,
       );
-      if (!pollActive) break;
+      if (pollGen !== myGen || !pollActive) break;
+      backoffMs = 1500;
       eventCursor = res.cursor;
       if (res.reset) {
         await loadOverview(false);
@@ -232,11 +230,14 @@ async function runEventLoop(): Promise<void> {
         for (const ev of res.events || []) applyEvent(ev.type, ev.payload);
       }
     } catch {
-      if (!pollActive) break;
-      await new Promise((r) => setTimeout(r, 1500));
+      if (pollGen !== myGen || !pollActive) break;
+      await new Promise((r) => setTimeout(r, backoffMs));
+      backoffMs = Math.min(10_000, Math.round(backoffMs * 1.5));
     }
   }
-  pollActive = false;
+  if (pollGen === myGen) {
+    pollActive = false;
+  }
 }
 
 export function handleInitialToolResult(result: ToolResultPayload): void {

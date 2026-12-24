@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-import time
-from typing import Any, Callable, Dict, List, Optional, Set, Tuple
+import os
+import threading
+from typing import Any, Dict, List, Optional, Set, Tuple
+import uuid
 
 from colab_cli.client import (
     Accelerator,
@@ -15,7 +17,6 @@ from colab_cli.client import (
     TooManyAssignmentsError,
     Variant,
     resolve_assign_shape,
-    shape_display_label,
 )
 from colab_cli.state import SessionState
 from colab_cli.utils import get_status_code
@@ -34,14 +35,14 @@ def resolve_candidate(
     warning: Optional[str] = None
     if tpu:
         key = tpu.strip().lower()
-        if key not in TPU_MAP:
+        if key not in adapter_mod.TPU_MAP:
             raise ValueError(f"Unsupported TPU '{tpu}'. Supported: V5E1, V6E1.")
-        variant, accelerator = Variant.TPU, TPU_MAP[key]
+        variant, accelerator = Variant.TPU, adapter_mod.TPU_MAP[key]
     elif gpu:
         key = gpu.strip().lower()
-        if key not in GPU_MAP:
+        if key not in adapter_mod.GPU_MAP:
             raise ValueError(f"Unsupported GPU '{gpu}'. Supported: T4, L4, G4, H100, A100.")
-        variant, accelerator = Variant.GPU, GPU_MAP[key]
+        variant, accelerator = Variant.GPU, adapter_mod.GPU_MAP[key]
     else:
         variant, accelerator = Variant.DEFAULT, Accelerator.NONE
 
@@ -130,9 +131,16 @@ def assign_once(
     except ValueError as exc:
         return {"ok": False, "errorKind": "invalid", "error": str(exc)}
 
+    prev_retries = os.environ.get("COLAB_CLI_ASSIGN_RETRIES")
     os.environ["COLAB_CLI_ASSIGN_RETRIES"] = "0"
     os.environ.setdefault("COLAB_CLI_REQUEST_TIMEOUT", "60")
-    client = adapter._get_client()
+    try:
+        client = adapter._get_client()
+    finally:
+        if prev_retries is None:
+            os.environ.pop("COLAB_CLI_ASSIGN_RETRIES", None)
+        else:
+            os.environ["COLAB_CLI_ASSIGN_RETRIES"] = prev_retries
 
     if notebook_hash:
         try:

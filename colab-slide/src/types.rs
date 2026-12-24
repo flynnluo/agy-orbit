@@ -14,7 +14,7 @@ pub const APP_URI: &str = "ui://colab-slide/app.html";
 pub const GPU_OPTIONS: &[&str] = &["A100", "H100", "L4", "G4", "T4"];
 pub const TPU_OPTIONS: &[&str] = &["v6e1", "v5e1"];
 pub const HIGH_MEM_ONLY: &[&str] = &["L4", "V5E1", "V6E1"];
-pub const VALID_PROBE_INTERVALS: &[i64] = &[0, 30, 60, 180, 300];
+pub const VALID_PROBE_INTERVALS: &[i64] = &[0, 10, 30, 60, 180, 300];
 pub const SEVEN_DAYS_MS: u64 = 7 * 24 * 60 * 60 * 1000;
 pub const MAX_CCU_SAMPLES: usize = 2000;
 

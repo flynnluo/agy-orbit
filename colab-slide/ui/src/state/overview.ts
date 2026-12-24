@@ -17,10 +17,7 @@ import {
   confirmStopAllSig,
   consoleItemsSig,
   drawerTabSig,
-  filesErrorSig,
-  filesItemsSig,
-  filesLoadingSig,
-  filesPathSig,
+  filesBySessionSig,
   hydrateQueueBuilder,
   notebooksSig,
   overviewSig,
@@ -35,6 +32,7 @@ import {
   stoppingSetSig,
   wideLayoutSig,
   type FileEntry,
+  type FilesState,
   type NotebookState,
 } from "./signals";
 import { openNotebook } from "./notebook";
@@ -51,7 +49,7 @@ effect(() => {
   schedulePersistQueueBuilder();
 });
 
-export function clearRemovedSessionState(name: string, prevActive: string | null): void {
+export function clearRemovedSessionState(name: string): void {
   if (name in consoleItemsSig.value) {
     const nextConsole = { ...consoleItemsSig.value };
     delete nextConsole[name];
@@ -62,10 +60,10 @@ export function clearRemovedSessionState(name: string, prevActive: string | null
     delete nextNb[name];
     notebooksSig.value = nextNb;
   }
-  if (prevActive === name) {
-    filesPathSig.value = "content";
-    filesItemsSig.value = [];
-    filesErrorSig.value = null;
+  if (name in filesBySessionSig.value) {
+    const nextFiles = { ...filesBySessionSig.value };
+    delete nextFiles[name];
+    filesBySessionSig.value = nextFiles;
   }
 }
 
@@ -86,13 +84,13 @@ function pruneStaleSessionCaches(validNames: Set<string>): void {
     }
     notebooksSig.value = next;
   }
-  if (validNames.size === 0) {
-    filesPathSig.value = "content";
-    filesItemsSig.value = [];
-    filesErrorSig.value = null;
-    if (drawerTabSig.value === "files") {
-      drawerTabSig.value = "queue";
+  const curFiles = filesBySessionSig.value;
+  if (Object.keys(curFiles).some((k) => !validNames.has(k))) {
+    const next: Record<string, FilesState> = {};
+    for (const [k, v] of Object.entries(curFiles)) {
+      if (validNames.has(k)) next[k] = v;
     }
+    filesBySessionSig.value = next;
   }
 }
 
@@ -107,8 +105,7 @@ export function ingestOverview(ov: OverviewPayload): void {
   ensureSelectedSessions();
   if (!initializedView) {
     initializedView = true;
-    const hasSess = (ov.sessions || []).length > 0;
-    drawerTabSig.value = hasSess ? null : "queue";
+    drawerTabSig.value = null;
   }
 }
 
@@ -123,7 +120,9 @@ export function ensureSelectedSessions(): void {
   if (!activeSessionSig.value || !names.has(activeSessionSig.value)) {
     activeSessionSig.value = sessions[0].name;
     void loadSessionDetail(sessions[0].name);
-    void openNotebook(sessions[0].name, "scratch");
+    if (!notebooksSig.value[sessions[0].name]) {
+      void openNotebook(sessions[0].name, "scratch");
+    }
   }
   if (splitEnabledSig.value && sessions.length >= 2) {
     if (!secondarySessionSig.value || !names.has(secondarySessionSig.value) || secondarySessionSig.value === activeSessionSig.value) {
@@ -131,7 +130,9 @@ export function ensureSelectedSessions(): void {
       if (other) {
         secondarySessionSig.value = other.name;
         void loadSessionDetail(other.name);
-        void openNotebook(other.name, "scratch");
+        if (!notebooksSig.value[other.name]) {
+          void openNotebook(other.name, "scratch");
+        }
       }
     }
   }
@@ -174,35 +175,58 @@ export async function loadOverview(refresh = true, animate = false): Promise<voi
   await fetchOverview(refresh);
 }
 
+const detailSeq: Record<string, number> = {};
 export async function loadSessionDetail(name: string): Promise<void> {
+  const seq = (detailSeq[name] = (detailSeq[name] || 0) + 1);
   try {
     const res = await callServerTool<{ session: SessionInfo | null; items: ConsoleItem[] }>(
       "ui_session_detail",
       { sessionName: name },
     );
-    consoleItemsSig.value = { ...consoleItemsSig.value, [name]: res.items || [] };
+    if (detailSeq[name] !== seq) return;
+    // Merge by runId so streamed live console entries arriving mid-request are never overwritten.
+    const cur = consoleItemsSig.value[name] || [];
+    const byId = new Map<string, ConsoleItem>();
+    for (const it of res.items || []) byId.set(it.runId, it);
+    for (const it of cur) {
+      const existing = byId.get(it.runId);
+      if (!existing || existing.outputs.length <= it.outputs.length) {
+        byId.set(it.runId, it);
+      }
+    }
+    const merged = Array.from(byId.values()).sort((a, b) => a.startedAt - b.startedAt).slice(-120);
+    consoleItemsSig.value = { ...consoleItemsSig.value, [name]: merged };
   } catch {
     // ignore transient session detail errors
   }
 }
 
-export async function loadFiles(path = filesPathSig.value): Promise<void> {
-  const s = activeSessionSig.value;
+export async function loadFiles(sessionName?: string, path?: string): Promise<void> {
+  const s = sessionName || activeSessionSig.value;
   if (!s) return;
-  filesLoadingSig.value = true;
-  filesErrorSig.value = null;
+  const cur = filesBySessionSig.value[s] || { path: "content", items: [], loading: false, error: null, loaded: false };
+  const targetPath = path ?? cur.path ?? "content";
+  filesBySessionSig.value = {
+    ...filesBySessionSig.value,
+    [s]: { ...cur, loading: true, error: null },
+  };
   try {
     const res = await callUiAction<{ ok: boolean; path: string; items: FileEntry[] }>("files_op", {
       sessionName: s,
       fileAction: "ls",
-      path,
+      path: targetPath,
     });
-    filesPathSig.value = res.path || path;
-    filesItemsSig.value = res.items || [];
+    const latest = filesBySessionSig.value[s] || cur;
+    filesBySessionSig.value = {
+      ...filesBySessionSig.value,
+      [s]: { ...latest, path: res.path || targetPath, items: res.items || [], loading: false, error: null, loaded: true },
+    };
   } catch (err) {
-    filesErrorSig.value = err instanceof Error ? err.message : String(err);
-  } finally {
-    filesLoadingSig.value = false;
+    const latest = filesBySessionSig.value[s] || cur;
+    filesBySessionSig.value = {
+      ...filesBySessionSig.value,
+      [s]: { ...latest, loading: false, error: err instanceof Error ? err.message : String(err), loaded: true },
+    };
   }
 }
 
@@ -240,7 +264,7 @@ const diagRefreshAction = createRefreshAction(
       return false;
     }
   },
-  { minSpinMs: 520, doneMs: 1000, snapTurn: true },
+  { minSpinMs: 520, doneMs: 1000 },
 );
 export const diagRefreshingSig = diagRefreshAction.refreshing;
 export const diagDoneSig = diagRefreshAction.done;
@@ -293,7 +317,5 @@ export async function launchProfile(profile: SlideProfile): Promise<void> {
   await callUiAction("queue_create", { profile: profile.id });
   showToast(`Started '${profile.name}'.`);
 }
-
-// ---- Notebook bidirectional I/O with SHA-256 optimistic lock ----
 
 registerOverviewFetcher(fetchOverview);

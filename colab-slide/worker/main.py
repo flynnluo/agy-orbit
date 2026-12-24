@@ -6,7 +6,6 @@ import asyncio
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
-import select
 import sys
 import threading
 import traceback
@@ -65,7 +64,12 @@ class _ShimState:
         self.exec_pool.shutdown(wait=False, cancel_futures=True)
 
 
-async def _dispatch_rpc(state: _ShimState, method: str, params: Dict[str, Any]) -> Any:
+async def _dispatch_rpc(
+    state: _ShimState,
+    method: str,
+    params: Dict[str, Any],
+    cancel_flag: threading.Event | None = None,
+) -> Any:
     if method == "configure":
         return await state.run_io(
             state.adapter.configure,
@@ -73,8 +77,6 @@ async def _dispatch_rpc(state: _ShimState, method: str, params: Dict[str, Any]) 
             public_api=params.get("publicApi"),
             config_path=params.get("configPath"),
         )
-    if method == "health":
-        return await state.run_io(state.adapter.health)
     if method == "get_usage":
         return await state.run_io(state.adapter.get_usage)
     if method == "list_endpoints":
@@ -90,6 +92,7 @@ async def _dispatch_rpc(state: _ShimState, method: str, params: Dict[str, Any]) 
             high_mem=bool(params.get("highMem", False)),
             before_endpoints=params.get("beforeEndpoints"),
             notebook_hash=params.get("notebookHash"),
+            cancel_flag=cancel_flag,
         )
     if method == "stop_session":
         name = params.get("name")
@@ -153,20 +156,16 @@ async def _dispatch_rpc(state: _ShimState, method: str, params: Dict[str, Any]) 
 async def _amain() -> None:
     loop = asyncio.get_running_loop()
     in_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
-    stop_reader = threading.Event()
     stdin_fd = sys.stdin.fileno()
 
     def _stdin_reader() -> None:
         buf = bytearray()
         try:
-            while not stop_reader.is_set():
+            while True:
                 try:
-                    ready, _, _ = select.select([stdin_fd], [], [], 0.15)
-                except (OSError, ValueError):
+                    chunk = os.read(stdin_fd, 65536)
+                except OSError:
                     break
-                if not ready:
-                    continue
-                chunk = os.read(stdin_fd, 65536)
                 if not chunk:
                     break
                 buf.extend(chunk)
@@ -187,6 +186,7 @@ async def _amain() -> None:
 
     state = _ShimState(lambda evt, data: _WRITER.send({"event": evt, "data": data}))
     inflight: Dict[Any, asyncio.Task[None]] = {}
+    cancel_events: Dict[Any, threading.Event] = {}
     try:
         while True:
             raw_line = await in_queue.get()
@@ -206,19 +206,31 @@ async def _amain() -> None:
             params = req.get("params") or {}
 
             if method == "cancel_rpc":
-                target = inflight.pop(params.get("targetId"), None)
+                tid = params.get("targetId")
+                ev = cancel_events.pop(tid, None)
+                if ev is not None:
+                    ev.set()
+                target = inflight.pop(tid, None)
                 if target and not target.done():
                     target.cancel()
-                _WRITER.send({"id": req_id, "ok": True, "result": {"ok": bool(target)}})
+                _WRITER.send({"id": req_id, "ok": True, "result": {"ok": bool(target or ev)}})
                 continue
 
             if method == "shutdown":
                 _WRITER.send({"id": req_id, "ok": True, "result": {"ok": True}})
                 break
 
-            async def _run_one(rid: Any = req_id, m: str = method, p: Dict[str, Any] = params) -> None:
+            ev_flag = threading.Event()
+            cancel_events[req_id] = ev_flag
+
+            async def _run_one(
+                rid: Any = req_id,
+                m: str = method,
+                p: Dict[str, Any] = params,
+                cf: threading.Event = ev_flag,
+            ) -> None:
                 try:
-                    result = await _dispatch_rpc(state, m, p)
+                    result = await _dispatch_rpc(state, m, p, cancel_flag=cf)
                     _WRITER.send({"id": rid, "ok": True, "result": result})
                 except asyncio.CancelledError:
                     _WRITER.send({"id": rid, "ok": False, "error": f"RPC '{m}' cancelled."})
@@ -227,16 +239,15 @@ async def _amain() -> None:
                     _WRITER.send({"id": rid, "ok": False, "error": redact_secrets(str(exc))})
                 finally:
                     inflight.pop(rid, None)
+                    cancel_events.pop(rid, None)
 
             inflight[req_id] = asyncio.create_task(_run_one(), name=f"shim-{method}-{req_id}")
     finally:
-        stop_reader.set()
         for t in list(inflight.values()):
             t.cancel()
         if inflight:
             await asyncio.gather(*inflight.values(), return_exceptions=True)
         state.shutdown()
-        reader_thread.join(timeout=1.0)
 
 
 def main() -> None:

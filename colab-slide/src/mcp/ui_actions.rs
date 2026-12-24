@@ -154,7 +154,13 @@ pub fn handle_ui_action(
             let expected_hash = trim_opt(args, "expectedHash");
             let force = opt_bool_or(args, "force", false);
             let res = eng.notebook_save(&name, &location, &path, notebook, expected_hash.as_deref(), force);
-            Ok(tool_ok("ok", Some(res)))
+            if res.get("ok").and_then(Value::as_bool) == Some(true)
+                || res.get("conflict").and_then(Value::as_bool) == Some(true)
+            {
+                Ok(tool_ok("ok", Some(res)))
+            } else {
+                Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("Failed to save notebook.")))
+            }
         }
         "notebook_run_cell" => {
             let name = trim_opt(args, "sessionName").ok_or("sessionName is required")?;

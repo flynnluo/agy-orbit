@@ -8,7 +8,7 @@ export type AuthProvider = "oauth2" | "adc";
 export type KeepAliveMode = "kernel" | "ssh";
 export type QueueMode = "fallback" | "queue";
 export type ExecutionOrigin = "agent" | "sidebar" | "job";
-export type ProbeIntervalSec = 0 | 30 | 60 | 180 | 300;
+export type ProbeIntervalSec = 0 | 10 | 30 | 60 | 180 | 300;
 
 export const GPU_OPTIONS = ["A100", "H100", "L4", "G4", "T4"] as const;
 export const TPU_OPTIONS = ["v6e1", "v5e1"] as const;

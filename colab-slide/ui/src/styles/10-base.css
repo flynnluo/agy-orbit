@@ -44,8 +44,10 @@ pre {
 
 .orbit-flat-drawer {
   background: var(--agy-bg-2);
-  border-left: 1px solid var(--agy-border-strong);
+  border: 1px solid var(--agy-border-strong);
+  border-radius: var(--agy-r-card);
   box-shadow: var(--agy-shadow-popover);
+  overflow: hidden;
 }
 
 .orbit-flat-scrim {
@@ -150,11 +152,13 @@ pre {
 }
 
 .orbit-btn--primary {
-  background: var(--agy-accent);
-  color: var(--agy-accent-fg);
+  background: var(--agy-accent-soft);
+  color: var(--agy-accent);
+  border-color: color-mix(in srgb, var(--agy-accent) 32%, transparent);
 }
 .orbit-btn--primary:hover:not(:disabled) {
-  background: var(--agy-accent-hover);
+  background: color-mix(in srgb, var(--agy-accent) 20%, transparent);
+  border-color: color-mix(in srgb, var(--agy-accent) 46%, transparent);
 }
 
 .orbit-btn--danger {
