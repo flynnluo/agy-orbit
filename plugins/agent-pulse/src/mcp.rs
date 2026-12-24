@@ -6,8 +6,9 @@ use crate::pricing::{fetch_ccswitch_pricing, write_pricing_override, PricingEngi
 use crate::sync::SyncEngine;
 use crate::types::{PricingUpdateStatus, QueryParams, TimeRangePreset, APP_VERSION};
 use orbit_mcp::{
-    negotiate_protocol_version, tool_meta_app_only, tool_meta_with_ui, tool_result, Entrypoint,
-    JsonRpcRequest, RequestContext, RpcError, UiResourceSpec,
+    check_allowed, dispatch_mcp, opt_bool, opt_f64 as opt_num, tool_meta_app_only,
+    tool_meta_with_ui, tool_result, Entrypoint, JsonRpcRequest, RequestContext, RpcError,
+    ServerInfo, UiResourceSpec,
 };
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
@@ -65,37 +66,6 @@ pub struct PulseRuntime {
     pub plugin_root: Option<PathBuf>,
     pub home_dir: PathBuf,
     pub data_dir: PathBuf,
-}
-
-fn assert_allowed_keys(args: &Map<String, Value>, allowed: &[&str], tool_name: &str) -> Result<(), RpcError> {
-    for k in args.keys() {
-        if !allowed.contains(&k.as_str()) {
-            return Err(RpcError::invalid_params(format!(
-                "Unexpected argument \"{k}\" for {tool_name}"
-            )));
-        }
-    }
-    Ok(())
-}
-
-fn opt_bool(args: &Map<String, Value>, key: &str) -> Result<Option<bool>, RpcError> {
-    match args.get(key) {
-        None => Ok(None),
-        Some(Value::Bool(b)) => Ok(Some(*b)),
-        Some(_) => Err(RpcError::invalid_params(format!("{key} must be a boolean"))),
-    }
-}
-
-fn opt_num(args: &Map<String, Value>, key: &str) -> Result<Option<f64>, RpcError> {
-    match args.get(key) {
-        None => Ok(None),
-        Some(Value::Number(n)) => n
-            .as_f64()
-            .filter(|v| v.is_finite())
-            .map(Some)
-            .ok_or_else(|| RpcError::invalid_params(format!("{key} must be a finite number"))),
-        Some(_) => Err(RpcError::invalid_params(format!("{key} must be a finite number"))),
-    }
 }
 
 fn parse_query_params(args: &Map<String, Value>) -> Result<QueryParams, RpcError> {
@@ -232,42 +202,14 @@ pub fn handle_request(
     req: JsonRpcRequest,
     ctx: RequestContext,
 ) -> Result<Value, RpcError> {
-    let params = req.params.unwrap_or_else(|| json!({}));
-    match req.method.as_str() {
-        "initialize" => {
-            let version = negotiate_protocol_version(params.get("protocolVersion").and_then(Value::as_str));
-            Ok(json!({
-                "protocolVersion": version,
-                "capabilities": {
-                    "tools": { "listChanged": false },
-                    "resources": { "listChanged": false, "subscribe": false }
-                },
-                "serverInfo": {
-                    "name": SERVER_NAME,
-                    "version": APP_VERSION
-                }
-            }))
-        }
-        "notifications/initialized" | "initialized" | "ping" => Ok(json!({})),
-        "tools/list" => Ok(tools_list()),
-        "resources/list" => Ok(json!({ "resources": [UI_RESOURCE.list_entry()] })),
-        "resources/read" => {
-            let uri = params.get("uri").and_then(Value::as_str).unwrap_or("");
-            if uri != APP_URI {
-                return Err(RpcError::new(-32002, format!("Resource not found: {uri}")));
-            }
-            Ok(UI_RESOURCE.read_result())
-        }
-        "tools/call" => {
-            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
-            let args_map = match params.get("arguments") {
-                None => Map::new(),
-                Some(Value::Object(m)) => m.clone(),
-                Some(_) => return Err(RpcError::invalid_params("Tool arguments must be an object")),
-            };
-            match name {
+    dispatch_mcp(
+        ServerInfo { name: SERVER_NAME, version: APP_VERSION },
+        &UI_RESOURCE,
+        tools_list,
+        req,
+        |name, args_map| match name {
                 "open_dashboard" => {
-                    assert_allowed_keys(&args_map, OPEN_DASHBOARD_KEYS, "open_dashboard")?;
+                    check_allowed(&args_map, OPEN_DASHBOARD_KEYS, "open_dashboard")?;
                     let mut q = parse_query_params(&args_map)?;
                     let trigger_sync = opt_bool(&args_map, "triggerSync")?;
                     let mut guard = rt.lock().map_err(|_| RpcError::internal("runtime lock poisoned"))?;
@@ -294,11 +236,11 @@ pub fn handle_request(
                     Ok(tool_result(md, Some(sc), false))
                 }
                 "ui_query" => {
-                    assert_allowed_keys(&args_map, UI_QUERY_KEYS, "ui_query")?;
+                    check_allowed(&args_map, UI_QUERY_KEYS, "ui_query")?;
                     let action = args_map.get("action").and_then(Value::as_str).unwrap_or("");
                     match action {
                         "set_prefs" => {
-                            assert_allowed_keys(&args_map, SET_PREFS_KEYS, "ui_query(set_prefs)")?;
+                            check_allowed(&args_map, SET_PREFS_KEYS, "ui_query(set_prefs)")?;
                             let prefs_obj = args_map
                                 .get("setPrefs")
                                 .and_then(Value::as_object)
@@ -422,8 +364,6 @@ pub fn handle_request(
                     }
                 }
                 _ => Err(RpcError::invalid_params(format!("Unknown tool: {name}"))),
-            }
-        }
-        other => Err(RpcError::method_not_found(format!("Method not found: {other}"))),
-    }
+        },
+    )
 }

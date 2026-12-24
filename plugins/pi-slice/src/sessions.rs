@@ -6,7 +6,7 @@ use crate::types::{
     UsageTotals,
 };
 use orbit_agy::paths::{home_dir, proc_env};
-use orbit_agy::time::parse_iso_epoch;
+use orbit_agy::time::{parse_ts_ms_f64, parse_ts_ms_str};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
@@ -124,8 +124,12 @@ pub fn delete_historical_session_file(file_path: &str) -> Result<(String, &'stat
 
 fn parse_ts_ms(val: Option<&Value>, fallback: i64) -> i64 {
     match val {
-        Some(Value::Number(n)) => n.as_f64().filter(|v| v.is_finite() && *v > 0.0).map_or(fallback, |v| v.round() as i64),
-        Some(Value::String(s)) => parse_iso_epoch(s).map_or(fallback, |e| (e * 1000.0).round() as i64),
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .and_then(|v| (v > 0.0).then_some(v))
+            .and_then(|v| parse_ts_ms_f64(v, false))
+            .unwrap_or(fallback),
+        Some(Value::String(s)) => parse_ts_ms_str(s).unwrap_or(fallback),
         _ => fallback,
     }
 }

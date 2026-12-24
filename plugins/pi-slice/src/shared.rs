@@ -1,14 +1,12 @@
-//! Shared helpers for pi-slice: IDs, timestamps, ANSI stripping, usage math, speed metrics, timed commands.
+//! Shared helpers for pi-slice: IDs, timestamps, ANSI stripping, usage math, speed metrics.
 
 use crate::types::{ChatItem, UsageTotals};
+pub use orbit_agy::proc::{kill_pid, run_cmd_with_timeout, SIGKILL_CODE, SIGTERM_CODE};
+pub use orbit_agy::text::truncate_chars as truncate_text;
 pub use orbit_agy::time::now_ms;
 use orbit_agy::time::now_nanos;
 use serde_json::Value;
-use std::io::Read;
-use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::thread;
-use std::time::{Duration, Instant};
 
 pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const MAX_TOOL_OUTPUT_CHARS: usize = 24_000;
@@ -240,16 +238,6 @@ pub fn diff_usage(end: &UsageTotals, start: &UsageTotals) -> UsageTotals {
     }
 }
 
-pub fn truncate_text(text: &str, limit: usize) -> (String, bool) {
-    let char_count = text.chars().count();
-    if char_count <= limit {
-        return (text.to_owned(), false);
-    }
-    let head: String = text.chars().take(limit).collect();
-    let dropped = char_count - limit;
-    (format!("{head}\n... [truncated {dropped} chars]"), true)
-}
-
 pub fn strip_ansi(input: &str) -> String {
     let bytes = input.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
@@ -311,99 +299,3 @@ pub fn extract_result_text(result: Option<&Value>) -> String {
     }
     serde_json::to_string_pretty(r).unwrap_or_else(|_| r.to_string())
 }
-
-pub struct CmdOutput {
-    pub success: bool,
-    pub stdout: Vec<u8>,
-    pub stderr: Vec<u8>,
-}
-
-fn read_bounded<R: Read>(mut reader: R, max_bytes: usize) -> Vec<u8> {
-    let mut out = Vec::new();
-    let mut buf = [0u8; 8192];
-    loop {
-        match reader.read(&mut buf) {
-            Ok(0) => break,
-            Ok(n) => {
-                let keep = max_bytes.saturating_sub(out.len()).min(n);
-                if keep > 0 {
-                    out.extend_from_slice(&buf[..keep]);
-                }
-            }
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-            Err(_) => break,
-        }
-    }
-    out
-}
-
-pub fn run_cmd_with_timeout(
-    mut cmd: Command,
-    timeout_ms: u64,
-    max_bytes: usize,
-) -> Result<CmdOutput, String> {
-    let mut child = cmd
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("spawn failed: {e}"))?;
-
-    let stdout_pipe = child.stdout.take();
-    let stderr_pipe = child.stderr.take();
-    let out_h = thread::spawn(move || stdout_pipe.map_or_else(Vec::new, |p| read_bounded(p, max_bytes)));
-    let err_h = thread::spawn(move || stderr_pipe.map_or_else(Vec::new, |p| read_bounded(p, max_bytes)));
-
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(st)) => break st,
-            Ok(None) => {
-                if Instant::now() >= deadline {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    let _ = out_h.join();
-                    let _ = err_h.join();
-                    return Err(format!("command timed out after {timeout_ms}ms"));
-                }
-                thread::sleep(Duration::from_millis(12));
-            }
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                let _ = out_h.join();
-                let _ = err_h.join();
-                return Err(format!("wait failed: {e}"));
-            }
-        }
-    };
-
-    let stdout = out_h.join().unwrap_or_default();
-    let stderr = err_h.join().unwrap_or_default();
-    Ok(CmdOutput {
-        success: status.success(),
-        stdout,
-        stderr,
-    })
-}
-
-pub fn kill_pid(pid: u32, sig: i32) {
-    #[cfg(unix)]
-    {
-        extern "C" {
-            fn kill(pid: i32, sig: i32) -> i32;
-        }
-        if pid > 0 {
-            unsafe {
-                let _ = kill(pid as i32, sig);
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (pid, sig);
-    }
-}
-
-pub const SIGTERM_CODE: i32 = 15;
-pub const SIGKILL_CODE: i32 = 9;

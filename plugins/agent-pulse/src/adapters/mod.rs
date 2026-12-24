@@ -7,7 +7,7 @@ pub mod pi;
 
 use crate::jsonl::{stat_file_meta, FileMeta};
 use crate::types::{ScanResult, SourceProbeStatus, SyncCursor};
-use orbit_agy::time::parse_iso_epoch;
+use orbit_agy::time::{parse_ts_ms_f64, parse_ts_ms_str};
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,20 +45,11 @@ pub fn walk_jsonl(dir: &Path, out: &mut Vec<String>) {
 
 pub fn parse_ts_ms(raw: Option<&Value>, fallback_ms: i64) -> i64 {
     match raw {
-        Some(Value::Number(n)) => {
-            if let Some(f) = n.as_f64().filter(|v| v.is_finite()) {
-                if f < 1e12 {
-                    (f * 1000.0).round() as i64
-                } else {
-                    f.round() as i64
-                }
-            } else {
-                fallback_ms
-            }
-        }
-        Some(Value::String(s)) => parse_iso_epoch(s)
-            .map(|sec| (sec * 1000.0).round() as i64)
+        Some(Value::Number(n)) => n
+            .as_f64()
+            .and_then(|v| parse_ts_ms_f64(v, true))
             .unwrap_or(fallback_ms),
+        Some(Value::String(s)) => parse_ts_ms_str(s).unwrap_or(fallback_ms),
         _ => fallback_ms,
     }
 }
