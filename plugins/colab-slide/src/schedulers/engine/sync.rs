@@ -484,17 +484,19 @@ impl RuntimeEngine {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.probe_in_flight.remove(name);
             let prev = st.probes.get(name);
-            let snap = if res.get("skipped").and_then(Value::as_bool) == Some(true)
-                && prev.is_some_and(|p| p.get("metrics").is_some_and(|m| !m.is_null()))
-            {
-                let mut p = prev.unwrap().clone();
-                p["skipped"] = json!(true);
-                p["reason"] = res.get("reason").cloned().unwrap_or(Value::Null);
-                p["sshWarning"] = res.get("sshWarning").cloned().unwrap_or(Value::Null);
-                p["sshErrorKind"] = res.get("sshErrorKind").cloned().unwrap_or(Value::Null);
-                p
-            } else {
-                res.clone()
+            let snap = match prev.filter(|p| {
+                res.get("skipped").and_then(Value::as_bool) == Some(true)
+                    && p.get("metrics").is_some_and(|m| !m.is_null())
+            }) {
+                Some(prev_snap) => {
+                    let mut p = prev_snap.clone();
+                    p["skipped"] = json!(true);
+                    p["reason"] = res.get("reason").cloned().unwrap_or(Value::Null);
+                    p["sshWarning"] = res.get("sshWarning").cloned().unwrap_or(Value::Null);
+                    p["sshErrorKind"] = res.get("sshErrorKind").cloned().unwrap_or(Value::Null);
+                    p
+                }
+                None => res.clone(),
             };
             st.probes.insert(name.to_owned(), snap.clone());
             if let Some(s) = st.sessions.get_mut(name) {

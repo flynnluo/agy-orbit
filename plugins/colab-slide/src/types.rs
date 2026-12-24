@@ -170,6 +170,14 @@ pub fn default_settings_from_env() -> Value {
         "lowCcuWarnThreshold": 10.0,
         "lowCcuAutoStopEnabled": false,
         "lowCcuAutoStopThreshold": 2.0,
+        "queueBuilder": {
+            "mode": "fallback",
+            "candidates": [
+                { "gpu": "A100", "highMem": true },
+                { "gpu": "L4" },
+                { "gpu": "T4" }
+            ]
+        }
     })
 }
 
@@ -221,6 +229,22 @@ pub fn normalize_settings_patch(current: &Value, patch: &Map<String, Value>) -> 
         let fb = current.get("lowCcuAutoStopThreshold").and_then(Value::as_f64).unwrap_or(2.0);
         let v = clamp_num(patch.get("lowCcuAutoStopThreshold"), 0.0, 10_000.0, fb);
         nxt.insert("lowCcuAutoStopThreshold".to_owned(), json!(v));
+    }
+    if let Some(qb) = patch.get("queueBuilder").and_then(Value::as_object) {
+        let mode = if qb.get("mode").and_then(Value::as_str) == Some("queue") {
+            "queue"
+        } else {
+            "fallback"
+        };
+        let mut cands = normalize_candidates(qb.get("candidates"));
+        if cands.is_empty() {
+            cands = vec![
+                json!({ "gpu": "A100", "highMem": true }),
+                json!({ "gpu": "L4" }),
+                json!({ "gpu": "T4" }),
+            ];
+        }
+        nxt.insert("queueBuilder".to_owned(), json!({ "mode": mode, "candidates": cands }));
     }
     Value::Object(nxt)
 }
@@ -577,5 +601,24 @@ mod tests {
 
         append_exec_output(&mut outs, json!({ "type": "stream", "name": "stderr", "text": "warn\n" }));
         assert_eq!(outs.len(), 2);
+    }
+
+    #[test]
+    fn settings_patch_normalizes_queue_builder() {
+        let base = default_settings_from_env();
+        assert_eq!(base["queueBuilder"]["mode"], "fallback");
+        let patch = json!({
+            "queueBuilder": {
+                "mode": "queue",
+                "candidates": [{ "gpu": "H100" }]
+            }
+        });
+        let updated = normalize_settings_patch(&base, patch.as_object().unwrap());
+        assert_eq!(updated["queueBuilder"]["mode"], "queue");
+        assert_eq!(updated["queueBuilder"]["candidates"][0]["gpu"], "H100");
+        let empty_patch = json!({ "queueBuilder": { "mode": "bogus", "candidates": [] } });
+        let fallback = normalize_settings_patch(&updated, empty_patch.as_object().unwrap());
+        assert_eq!(fallback["queueBuilder"]["mode"], "fallback");
+        assert!(!fallback["queueBuilder"]["candidates"].as_array().unwrap().is_empty());
     }
 }

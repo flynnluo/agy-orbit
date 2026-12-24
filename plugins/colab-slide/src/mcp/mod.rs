@@ -11,7 +11,8 @@ use crate::shim::ShimClient;
 use crate::store::SlideStore;
 use crate::types::{normalize_env_map, now_ms, APP_DISPLAY_NAME, APP_NAME, APP_URI, APP_VERSION};
 use orbit_mcp::{
-    dispatch_mcp, tool_fail, JsonRpcRequest, RequestContext, RpcError, ServerInfo, UiResourceSpec,
+    dispatch_mcp, tool_fail, CancelToken, JsonRpcRequest, RequestContext, RpcError, ServerInfo,
+    UiResourceSpec,
 };
 use serde_json::{json, Map, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -30,6 +31,7 @@ pub struct GatewayState {
     pub shim: Arc<ShimClient>,
     pub engine: Arc<RuntimeEngine>,
     pub bus: Arc<EventBus>,
+    pub bg_cancel: CancelToken,
     run_seq: AtomicU64,
 }
 
@@ -72,11 +74,13 @@ impl GatewayState {
             shim,
             engine,
             bus,
+            bg_cancel: CancelToken::default(),
             run_seq: AtomicU64::new(1),
         })
     }
 
     pub fn shutdown(&self) {
+        self.bg_cancel.cancel();
         self.engine.shutdown();
         self.shim.shutdown();
     }

@@ -1,5 +1,5 @@
-import { applyDocumentTheme, applyHostContext, connectHostTheming } from "@agy-orbit/ui";
-import { effect } from "@preact/signals";
+import { bootOrbitApp, connectHostTheming, createInitialResultGate, revealOrbitBoot } from "@agy-orbit/ui";
+import { effect, signal } from "@preact/signals";
 import { render } from "preact";
 import { App } from "./App";
 import { bridge } from "./bridge";
@@ -15,53 +15,69 @@ import {
   wideLayoutSig,
 } from "./state";
 
+const showSkeletonSig = signal<boolean>(false);
+const initialResultGate = createInitialResultGate(120);
+
 window.addEventListener("resize", () => {
   wideLayoutSig.value = window.innerWidth >= 880;
 });
 
-const hostFallbackTimer = window.setTimeout(() => {
-  if (!hostReadySig.value) {
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
-    hostReadySig.value = true;
+const skeletonTimer = window.setTimeout(() => {
+  if (overviewSig.value === null && bootErrorSig.value === null) {
+    showSkeletonSig.value = true;
   }
-}, 450);
+}, 1800);
 
 effect(() => {
-  if (hostReadySig.value) {
-    document.documentElement.setAttribute("data-boot", "ready");
+  if (overviewSig.value !== null || bootErrorSig.value !== null) {
+    window.clearTimeout(skeletonTimer);
+  }
+  const ready =
+    hostReadySig.value &&
+    (overviewSig.value !== null || bootErrorSig.value !== null || showSkeletonSig.value);
+  if (ready) {
+    revealOrbitBoot();
   }
 });
 
 // Register MCP Apps handlers BEFORE bridge.connect() so no initial notification is missed.
-bridge.ontoolresult = handleInitialToolResult;
+bridge.ontoolresult = (result) => {
+  handleInitialToolResult(result);
+  if (overviewSig.peek() !== null) {
+    initialResultGate.notify();
+  }
+};
 connectHostTheming(bridge);
 
 async function boot(): Promise<void> {
   const root = document.getElementById("root");
-  if (root) render(<App />, root);
-  try {
-    await bridge.connect();
-    window.clearTimeout(hostFallbackTimer);
-    applyHostContext(bridge.getHostContext());
-    const caps = bridge.getHostCapabilities();
-    canMessageSig.value = Boolean(caps?.message);
-    canContextSig.value = Boolean(caps?.updateModelContext);
-    hostReadySig.value = true;
-    if (overviewSig.value) {
-      window.setTimeout(() => void loadOverview(true), 80);
-    } else {
-      await loadOverview(false);
-      window.setTimeout(() => void loadOverview(true), 80);
-    }
-    void startEventLoop();
-  } catch (err) {
-    window.clearTimeout(hostFallbackTimer);
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
-    hostReadySig.value = true;
-    bootErrorSig.value = err instanceof Error ? err.message : String(err);
+  if (root) render(<App showSkeletonSig={showSkeletonSig} />, root);
+  const ok = await bootOrbitApp(bridge, {
+    fallbackDelayMs: 2_500,
+    onFallback: () => {
+      hostReadySig.value = true;
+    },
+    onConnected: () => {
+      const caps = bridge.getHostCapabilities();
+      canMessageSig.value = Boolean(caps?.message);
+      canContextSig.value = Boolean(caps?.updateModelContext);
+      hostReadySig.value = true;
+    },
+    onError: (err) => {
+      bootErrorSig.value = err instanceof Error ? err.message : String(err);
+      hostReadySig.value = true;
+    },
+  });
+  if (!ok) return;
+  if (!overviewSig.peek()) {
+    await initialResultGate.wait();
   }
+  if (overviewSig.peek()) {
+    window.setTimeout(() => void loadOverview(true), 600);
+  } else {
+    await loadOverview(false);
+  }
+  void startEventLoop();
 }
 
 void boot();

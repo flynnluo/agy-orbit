@@ -381,6 +381,10 @@ export interface MonitorSettings {
   lowCcuWarnThreshold: number;
   lowCcuAutoStopEnabled: boolean;
   lowCcuAutoStopThreshold: number;
+  queueBuilder?: {
+    mode: QueueMode;
+    candidates: AcceleratorCandidate[];
+  };
 }
 
 export interface AlertNotice {

@@ -328,6 +328,11 @@
   animation: orbit-slide-in-right var(--orbit-dur-base) var(--orbit-ease-decel) both;
 }
 
+.drawer-backdrop.no-enter,
+.slide-drawer.no-enter {
+  animation: none;
+}
+
 .drawer-head {
   display: flex;
   align-items: center;

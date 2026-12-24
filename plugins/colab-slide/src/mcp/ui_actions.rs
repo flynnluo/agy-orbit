@@ -21,8 +21,9 @@ pub fn handle_ui_action(
             let gw_bg = Arc::clone(gw);
             let sn = session_name.clone();
             let rid = run_id.clone();
-            thread::spawn(move || {
-                let res = gw_bg.engine.execute_run(&sn, Some(&rid), Some(&code), None, None, None, None, "sidebar", None, true, true, None);
+            let cancel = gw.bg_cancel.clone();
+            let _ = thread::Builder::new().name(format!("cs-ui-exec-{rid}")).spawn(move || {
+                let res = gw_bg.engine.execute_run(&sn, Some(&rid), Some(&code), None, None, None, None, "sidebar", None, true, true, Some(&cancel));
                 gw_bg.bus.record_run_result(res);
             });
             Ok(tool_ok("started", Some(json!({ "runId": run_id, "sessionName": session_name }))))
