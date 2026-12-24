@@ -1,0 +1,18 @@
+[workspace]
+
+[package]
+name = "agy-nudge"
+version = "0.0.0"
+edition = "2021"
+description = "Lean, low-latency anti-silence progress nudge hook for Antigravity"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true
+panic = "abort"
