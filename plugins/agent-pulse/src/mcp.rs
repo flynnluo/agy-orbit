@@ -61,7 +61,7 @@ const VALID_SUBS: &[&str] = &["all", "main", "subagent"];
 const VALID_TABS: &[&str] = &["logs", "providers", "models"];
 
 pub struct PulseRuntime {
-    pub db: PulseDatabase,
+    pub db: Mutex<PulseDatabase>,
     pub sync: SyncEngine,
     pub plugin_root: Option<PathBuf>,
     pub home_dir: PathBuf,
@@ -198,7 +198,7 @@ fn tools_list() -> Value {
 }
 
 pub fn handle_request(
-    rt: &Arc<Mutex<PulseRuntime>>,
+    rt: &Arc<PulseRuntime>,
     req: JsonRpcRequest,
     ctx: RequestContext,
 ) -> Result<Value, RpcError> {
@@ -212,22 +212,25 @@ pub fn handle_request(
                     check_allowed(&args_map, OPEN_DASHBOARD_KEYS, "open_dashboard")?;
                     let mut q = parse_query_params(&args_map)?;
                     let trigger_sync = opt_bool(&args_map, "triggerSync")?;
-                    let mut guard = rt.lock().map_err(|_| RpcError::internal("runtime lock poisoned"))?;
-                    let PulseRuntime { db, sync, home_dir, .. } = &mut *guard;
                     let should_sync = match trigger_sync {
                         Some(b) => b,
-                        None => db.get_meta("last_sync_ms").is_none(),
+                        None => {
+                            let db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
+                            db.get_meta("last_sync_ms").is_none()
+                        }
                     };
                     if should_sync {
-                        sync.run_incremental_sync(db, home_dir, 8_000, 0, Some(&ctx.cancel))
+                        rt.sync
+                            .run_two_phase_sync(&rt.db, &rt.home_dir, 8_000, 0, Some(&ctx.cancel))
                             .map_err(|e| RpcError::internal(e.to_string()))?;
                     }
+                    let mut db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
                     let prefs = db.get_prefs();
                     apply_saved_prefs(&mut q, &prefs);
                     q.tab = Some("logs".to_owned());
                     q.page = Some(1);
                     q.page_size = Some(30);
-                    let sources = sync.probe_all_sources(db, home_dir);
+                    let sources = rt.sync.probe_all_sources(&mut db, &rt.home_dir);
                     let payload = db
                         .query_dashboard(&q, sources)
                         .map_err(|e| RpcError::internal(e.to_string()))?;
@@ -245,27 +248,25 @@ pub fn handle_request(
                                 .get("setPrefs")
                                 .and_then(Value::as_object)
                                 .ok_or_else(|| RpcError::invalid_params("setPrefs must be a plain object"))?;
-                            let guard = rt.lock().map_err(|_| RpcError::internal("runtime lock poisoned"))?;
-                            guard
-                                .db
-                                .set_prefs(prefs_obj)
+                            let db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
+                            db.set_prefs(prefs_obj)
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
-                            let updated = guard.db.get_prefs();
+                            let updated = db.get_prefs();
                             Ok(tool_result("ok", Some(json!({ "ok": true, "prefs": updated })), false))
                         }
                         "update_pricing" => {
                             let q = parse_query_params(&args_map)?;
                             let fetched = fetch_ccswitch_pricing(10);
-                            let mut guard = rt.lock().map_err(|_| RpcError::internal("runtime lock poisoned"))?;
+                            let mut db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
                             let pricing_update = match fetched {
                                 Ok((version, models)) => {
-                                    match write_pricing_override(&guard.data_dir, &version, &models) {
+                                    match write_pricing_override(&rt.data_dir, &version, &models) {
                                         Ok(_) => {
                                             let next = PricingEngine::load(
-                                                guard.plugin_root.as_deref(),
-                                                Some(&guard.data_dir),
+                                                rt.plugin_root.as_deref(),
+                                                Some(&rt.data_dir),
                                             );
-                                            if let Err(err) = guard.db.reload_pricing(next) {
+                                            if let Err(err) = db.reload_pricing(next) {
                                                 PricingUpdateStatus {
                                                     ok: false,
                                                     count: None,
@@ -296,16 +297,14 @@ pub fn handle_request(
                                     error: Some(err),
                                 },
                             };
-                            let PulseRuntime { db, sync, home_dir, .. } = &mut *guard;
-                            let sources = sync.probe_all_sources(db, home_dir);
+                            let sources = rt.sync.probe_all_sources(&mut db, &rt.home_dir);
                             let mut payload = db
                                 .query_dashboard(&q, sources)
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
                             payload.pricing_update = Some(pricing_update);
-                            let md = format_dashboard_markdown(&payload);
                             let sc = serde_json::to_value(&payload)
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
-                            Ok(tool_result(md, Some(sc), false))
+                            Ok(tool_result("ok", Some(sc), false))
                         }
                         "query" => {
                             let has_prefs = args_map.contains_key("setPrefs");
@@ -316,22 +315,21 @@ pub fn handle_request(
                                 opt_num(&args_map, "ifChangedSince")?.map(|v| v.trunc() as i64)
                             };
                             let q = parse_query_params(&args_map)?;
-                            let mut guard = rt.lock().map_err(|_| RpcError::internal("runtime lock poisoned"))?;
                             if let Some(prefs_val) = args_map.get("setPrefs") {
                                 let prefs_obj = prefs_val
                                     .as_object()
                                     .ok_or_else(|| RpcError::invalid_params("setPrefs must be a plain object"))?;
-                                guard
-                                    .db
-                                    .set_prefs(prefs_obj)
+                                let db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
+                                db.set_prefs(prefs_obj)
                                     .map_err(|e| RpcError::internal(e.to_string()))?;
                             }
-                            let PulseRuntime { db, sync, home_dir, .. } = &mut *guard;
                             if trigger_sync {
                                 let budget = if if_changed_since.is_some() { 1_500 } else { 8_000 };
-                                sync.run_incremental_sync(db, home_dir, budget, 0, Some(&ctx.cancel))
+                                rt.sync
+                                    .run_two_phase_sync(&rt.db, &rt.home_dir, budget, 0, Some(&ctx.cancel))
                                     .map_err(|e| RpcError::internal(e.to_string()))?;
                             }
+                            let mut db = rt.db.lock().map_err(|_| RpcError::internal("db lock poisoned"))?;
                             if let Some(expected_rev) = if_changed_since {
                                 let rev = db.get_data_rev();
                                 if rev == expected_rev {
@@ -349,14 +347,13 @@ pub fn handle_request(
                                     ));
                                 }
                             }
-                            let sources = sync.probe_all_sources(db, home_dir);
+                            let sources = rt.sync.probe_all_sources(&mut db, &rt.home_dir);
                             let payload = db
                                 .query_dashboard(&q, sources)
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
-                            let md = format_dashboard_markdown(&payload);
                             let sc = serde_json::to_value(&payload)
                                 .map_err(|e| RpcError::internal(e.to_string()))?;
-                            Ok(tool_result(md, Some(sc), false))
+                            Ok(tool_result("ok", Some(sc), false))
                         }
                         other => Err(RpcError::invalid_params(format!(
                             "Unknown ui_query action: {other}"

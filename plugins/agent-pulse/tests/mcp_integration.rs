@@ -200,9 +200,14 @@ fn cli_sync_statusline_maintain_and_mcp_round_trip() {
     let resps2 = send_mcp_requests(
         &data,
         &home,
-        &[json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all","ifChangedSince":rev}}})],
+        &[
+            json!({"jsonrpc":"2.0","id":7,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all","ifChangedSince":rev}}}),
+            json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all"}}}),
+        ],
     );
     assert_eq!(by_id(&resps2, 7)["result"]["structuredContent"]["unchanged"], true);
+    assert_eq!(by_id(&resps2, 11)["result"]["content"][0]["text"], "ok");
+    assert_eq!(by_id(&resps2, 11)["result"]["structuredContent"]["kpi"]["totalRequests"], 2);
 
     // 5. Cached open_dashboard({}) skips sync on already-synced DB; triggerSync: true picks up new records
     let mut pi_append = fs::OpenOptions::new().append(true).open(&pi_file).unwrap();

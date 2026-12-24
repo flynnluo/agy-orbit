@@ -126,7 +126,7 @@ fn run_main() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     db.ensure_pricing_version().map_err(|e| e.to_string())?;
 
-    let mut sync = SyncEngine::new();
+    let sync = SyncEngine::new();
 
     match cli.command.as_str() {
         "sync" => {
@@ -170,13 +170,13 @@ fn run_main() -> Result<(), String> {
             Ok(())
         }
         "mcp" => {
-            let rt = Arc::new(Mutex::new(PulseRuntime {
-                db,
+            let rt = Arc::new(PulseRuntime {
+                db: Mutex::new(db),
                 sync,
                 plugin_root: Some(plugin_root),
                 home_dir: home,
                 data_dir,
-            }));
+            });
             serve_stdio(move |req, ctx| handle_request(&rt, req, ctx)).map_err(|e| e.to_string())
         }
         other => Err(format!("Unknown command: {other} (run with --help for usage)")),

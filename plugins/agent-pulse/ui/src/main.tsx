@@ -1,9 +1,9 @@
 import {
   Skeleton,
   ToastStack,
-  applyDocumentTheme,
-  applyHostContext,
+  bootOrbitApp,
   connectHostTheming,
+  revealOrbitBoot,
 } from "@agy-orbit/ui";
 import { effect } from "@preact/signals";
 import { render } from "preact";
@@ -27,6 +27,7 @@ import {
   scheduleLivePoll,
   showSkeleton,
   stopLivePoll,
+  triggerManualSync,
 } from "./state";
 import type { DashboardPayload } from "./types";
 
@@ -40,6 +41,11 @@ function AgentPulseApp() {
       }
     };
     const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "r") {
+        e.preventDefault();
+        void triggerManualSync();
+        return;
+      }
       if (e.key === "Escape") closeAllPopovers(true);
     };
     document.addEventListener("visibilitychange", onVisibility);
@@ -88,27 +94,18 @@ function AgentPulseApp() {
   );
 }
 
-// Delay skeleton 500ms so fast cached loads transition straight into the full dashboard.
+// Delay skeleton 1800ms so normal cold starts transition straight into the full dashboard.
 const skeletonTimer = window.setTimeout(() => {
   if (data.value === null && loading.value) {
     showSkeleton.value = true;
   }
-}, 500);
-
-// Safety fallback in case host context never resolves in standalone preview.
-const hostFallbackTimer = window.setTimeout(() => {
-  if (!hostReady.value) {
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
-    hostReady.value = true;
-  }
-}, 450);
+}, 1800);
 
 effect(() => {
+  if (data.value !== null) window.clearTimeout(skeletonTimer);
   const ready = hostReady.value && (data.value !== null || showSkeleton.value || errorMsg.value !== null);
   if (ready) {
-    document.documentElement.setAttribute("data-boot", "ready");
-    if (data.value !== null) window.clearTimeout(skeletonTimer);
+    revealOrbitBoot();
   }
 });
 
@@ -125,7 +122,7 @@ bridge.ontoolresult = (result) => {
     hydrateFromPayload(sc);
     if (!didInitialSync) {
       didInitialSync = true;
-      scheduleLivePoll(60);
+      scheduleLivePoll(600);
       return;
     }
   } else {
@@ -139,18 +136,17 @@ connectHostTheming(bridge);
 const root = document.getElementById("root");
 if (root) render(<AgentPulseApp />, root);
 
-void (async () => {
-  try {
-    await bridge.connect();
-    window.clearTimeout(hostFallbackTimer);
-    applyHostContext(bridge.getHostContext());
+void bootOrbitApp(bridge, {
+  fallbackDelayMs: 2_500,
+  onFallback: () => {
     hostReady.value = true;
-  } catch (err) {
-    window.clearTimeout(hostFallbackTimer);
-    const prefersDark = window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? true;
-    applyDocumentTheme(prefersDark ? "dark" : "light");
+  },
+  onConnected: () => {
+    hostReady.value = true;
+  },
+  onError: (err) => {
     errorMsg.value = err instanceof Error ? err.message : String(err);
     loading.value = false;
     hostReady.value = true;
-  }
-})();
+  },
+});

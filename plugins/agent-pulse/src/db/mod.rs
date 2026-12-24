@@ -161,16 +161,17 @@ impl PulseDatabase {
         self.models_cache = None;
     }
 
-    pub fn get_cursor(&self, source_path: &str, agent_id: i64) -> SyncCursor {
+    pub fn list_cursors(&self) -> HashMap<(i64, String), SyncCursor> {
+        let mut out = HashMap::new();
         let Ok(mut st) = self.conn.prepare(
             "SELECT source_path, agent_id, inode, byte_offset, last_rowid, \
                     file_size, mtime_ms, wal_size, wal_mtime_ms, \
                     aux_offset, aux_inode, aux_size, updated_ms \
-             FROM sync_cursors WHERE source_path = ?",
+             FROM sync_cursors",
         ) else {
-            return SyncCursor::empty(source_path.to_owned(), agent_id);
+            return out;
         };
-        st.query_row_opt(&[SqlVal::Text(source_path.to_owned())], |r| SyncCursor {
+        if let Ok(rows) = st.query_map(&[], |r| SyncCursor {
             source_path: r.column_string(0),
             agent_id: r.column_i64(1),
             inode: r.column_string(2),
@@ -184,43 +185,12 @@ impl PulseDatabase {
             aux_inode: r.column_string(10),
             aux_size: r.column_i64(11).max(0) as u64,
             updated_ms: r.column_i64(12),
-        })
-        .ok()
-        .flatten()
-        .unwrap_or_else(|| SyncCursor::empty(source_path.to_owned(), agent_id))
-    }
-
-    pub fn save_cursor(&self, c: &SyncCursor) -> Result<(), SqliteError> {
-        self.conn.execute(
-            "INSERT INTO sync_cursors (
-               source_path, agent_id, inode, byte_offset, last_rowid,
-               file_size, mtime_ms, wal_size, wal_mtime_ms,
-               aux_offset, aux_inode, aux_size, updated_ms
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-             ON CONFLICT(source_path) DO UPDATE SET
-               agent_id = excluded.agent_id, inode = excluded.inode,
-               byte_offset = excluded.byte_offset, last_rowid = excluded.last_rowid,
-               file_size = excluded.file_size, mtime_ms = excluded.mtime_ms,
-               wal_size = excluded.wal_size, wal_mtime_ms = excluded.wal_mtime_ms,
-               aux_offset = excluded.aux_offset, aux_inode = excluded.aux_inode,
-               aux_size = excluded.aux_size, updated_ms = excluded.updated_ms",
-            &[
-                SqlVal::Text(c.source_path.clone()),
-                SqlVal::Int(c.agent_id),
-                SqlVal::Text(c.inode.clone()),
-                SqlVal::Int(c.byte_offset as i64),
-                SqlVal::Int(c.last_rowid),
-                SqlVal::Int(c.file_size as i64),
-                SqlVal::Int(c.mtime_ms),
-                SqlVal::Int(c.wal_size as i64),
-                SqlVal::Int(c.wal_mtime_ms),
-                SqlVal::Int(c.aux_offset as i64),
-                SqlVal::Text(c.aux_inode.clone()),
-                SqlVal::Int(c.aux_size as i64),
-                SqlVal::Int(if c.updated_ms > 0 { c.updated_ms } else { now_ms() }),
-            ],
-        )?;
-        Ok(())
+        }) {
+            for c in rows {
+                out.insert((c.agent_id, c.source_path.clone()), c);
+            }
+        }
+        out
     }
 
     pub fn get_meta(&self, key: &str) -> Option<String> {

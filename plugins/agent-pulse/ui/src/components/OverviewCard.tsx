@@ -1,5 +1,5 @@
 import { SegmentedTabs } from "@agy-orbit/ui";
-import { useState } from "preact/hooks";
+import { useMemo, useState } from "preact/hooks";
 import { fmtSpeed, fmtTok, fmtTtft, fmtUsd } from "../format";
 import { UiIcon } from "../icons";
 import {
@@ -83,21 +83,17 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
   const [hoverIdx, setHoverIdx] = useState<number>(-1);
   const { kpi, series } = payload;
   const totalIn = kpi.freshIn + kpi.cacheHit + kpi.cacheWrite;
-  const totalReqForWeight = payload.providers.reduce((s, p) => s + p.reqCount, 0);
-  const weightedEstPct =
-    totalReqForWeight > 0
-      ? payload.providers.reduce((s, p) => s + p.estimatedSharePct * p.reqCount, 0) / totalReqForWeight
-      : 0;
-  const kpiEst = weightedEstPct >= 50;
+  const kpiEst = useMemo(() => {
+    const totalReqForWeight = payload.providers.reduce((s, p) => s + p.reqCount, 0);
+    const weightedEstPct =
+      totalReqForWeight > 0
+        ? payload.providers.reduce((s, p) => s + p.estimatedSharePct * p.reqCount, 0) / totalReqForWeight
+        : 0;
+    return weightedEstPct >= 50;
+  }, [payload.providers]);
 
   const isCollapsed = chartCollapsed.value;
   const isCost = chartMetric.value === "cost";
-  const values = series.map((b) =>
-    isCost ? b.costMicroUsd / 1_000_000 : b.freshIn + b.cacheHit + b.cacheWrite + b.outTotal,
-  );
-  const maxRaw = values.reduce((m, v) => Math.max(m, v), 0);
-  const maxY = niceCeil(maxRaw, isCost);
-
   const W = 1000;
   const H = 76;
   const padT = 6;
@@ -105,11 +101,20 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
   const baseY = H - padB;
   const usableH = baseY - padT;
   const count = series.length;
-  const pts = series.map((_, i) => ({
-    x: count <= 1 ? W / 2 : (i / (count - 1)) * W,
-    y: maxY > 0 ? baseY - (values[i] / maxY) * usableH : baseY,
-  }));
-  const { line, area } = buildMonotonePath(pts, baseY);
+
+  const { values, maxY, pts, line, area } = useMemo(() => {
+    const vals = series.map((b) =>
+      isCost ? b.costMicroUsd / 1_000_000 : b.freshIn + b.cacheHit + b.cacheWrite + b.outTotal,
+    );
+    const maxRaw = vals.reduce((m, v) => Math.max(m, v), 0);
+    const ceil = niceCeil(maxRaw, isCost);
+    const points = series.map((_, i) => ({
+      x: count <= 1 ? W / 2 : (i / (count - 1)) * W,
+      y: ceil > 0 ? baseY - (vals[i] / ceil) * usableH : baseY,
+    }));
+    const paths = buildMonotonePath(points, baseY);
+    return { values: vals, maxY: ceil, pts: points, line: paths.line, area: paths.area };
+  }, [series, isCost, count, baseY, usableH]);
 
   const idxFromEvent = (ev: MouseEvent): number => {
     if (count <= 1) return 0;
@@ -159,17 +164,20 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
     ? hoverBucket.freshIn + hoverBucket.cacheHit + hoverBucket.cacheWrite + hoverBucket.outTotal
     : 0;
 
-  const tickIdxs: number[] = [];
-  if (count <= 1) tickIdxs.push(0);
-  else if (payload.bucketMode === "hourly" && count === 24) {
-    tickIdxs.push(0, 6, 12, 18, 23);
-  } else {
-    const steps = Math.min(4, count - 1);
-    for (let k = 0; k <= steps; k += 1) {
-      const idx = Math.round((k / steps) * (count - 1));
-      if (!tickIdxs.includes(idx)) tickIdxs.push(idx);
+  const tickIdxs = useMemo(() => {
+    const idxs: number[] = [];
+    if (count <= 1) idxs.push(0);
+    else if (payload.bucketMode === "hourly" && count === 24) {
+      idxs.push(0, 6, 12, 18, 23);
+    } else {
+      const steps = Math.min(4, count - 1);
+      for (let k = 0; k <= steps; k += 1) {
+        const idx = Math.round((k / steps) * (count - 1));
+        if (!idxs.includes(idx)) idxs.push(idx);
+      }
     }
-  }
+    return idxs;
+  }, [count, payload.bucketMode]);
 
   const fmtTick = (v: number) =>
     isCost ? (v === 0 ? "$0" : v < 1 ? `$${v.toFixed(2)}` : `$${Math.round(v)}`) : v === 0 ? "0" : fmtTok(Math.round(v));

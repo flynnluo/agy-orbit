@@ -272,7 +272,6 @@ export function resetFilters(): void {
 }
 
 export function persistPrefs(entries: Record<string, unknown>): void {
-  querySeq += 1;
   if (data.value) {
     data.value = { ...data.value, prefs: { ...data.value.prefs, ...entries } };
   }
