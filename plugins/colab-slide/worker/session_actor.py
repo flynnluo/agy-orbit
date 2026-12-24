@@ -1,4 +1,4 @@
-"""Per-session asyncio Jupyter kernel actor with dual-pool execution and streaming events."""
+"""Per-session Jupyter kernel shim (zero nbformat dependency; notebook parsing lives in Rust)."""
 
 from __future__ import annotations
 
@@ -11,16 +11,12 @@ import re
 import threading
 from typing import Any, Callable, Dict, List, Optional
 
-import nbformat
-
 from colab_cli.runtime import ColabRuntime
 from colab_cli.state import SessionState
 
-from adapter import ColabAdapter
-from protocol import now_ms, redact_secrets, to_nbformat_output
+from adapter import ColabAdapter, now_ms, redact_secrets
 
 _MAX_IMAGE_BYTES = 2_500_000
-_TITLE_RE = re.compile(r"^\s*#\s*@title\s+(.*)", re.MULTILINE)
 
 
 def _is_systemexit(out: Dict[str, Any]) -> bool:
@@ -54,7 +50,7 @@ def _build_script_runner_code(
     env_vars: Optional[Dict[str, str]] = None,
     argv: Optional[List[str]] = None,
 ) -> str:
-    """Wrap script execution so `from __future__`, `__file__`, `sys.argv`, and traceback line numbers stay intact."""
+    """Wrap script execution so `from __future__`, `__file__`, `sys.argv`, and tracebacks stay intact."""
     lines = ["import os as __cs_os, sys as __cs_sys"]
     if env_vars:
         for k, v in env_vars.items():
@@ -123,21 +119,7 @@ class SessionActor:
         self._runtime_lock = threading.Lock()
         self._runtime: Optional[ColabRuntime] = None
         self._runtime_token = ""
-        self._busy_label: Optional[str] = None
-        self._active_run_id: Optional[str] = None
         self._exec_counter = 0
-
-    @property
-    def is_busy(self) -> bool:
-        return self._exec_lock.locked()
-
-    @property
-    def busy_label(self) -> Optional[str]:
-        return self._busy_label
-
-    @property
-    def active_run_id(self) -> Optional[str]:
-        return self._active_run_id
 
     def _ensure_runtime_sync(self) -> ColabRuntime:
         s = self.adapter.get_session_refreshed(self.name)
@@ -151,12 +133,6 @@ class SessionActor:
                     pass
                 self._runtime = None
 
-            def on_kernel_started(kid: str) -> None:
-                self.adapter.update_session(self.name, lambda cur: setattr(cur, "kernel_id", kid))
-
-            def on_session_started(sid: str) -> None:
-                self.adapter.update_session(self.name, lambda cur: setattr(cur, "session_id", sid))
-
             self._runtime = ColabRuntime(
                 s.url,
                 s.token,
@@ -164,15 +140,13 @@ class SessionActor:
                 history=self.adapter.history,
                 kernel_id=s.kernel_id,
                 session_id=s.session_id,
-                on_kernel_started=on_kernel_started,
-                on_session_started=on_session_started,
+                on_kernel_started=lambda kid: self.adapter.update_session(self.name, lambda cur: setattr(cur, "kernel_id", kid)),
+                on_session_started=lambda sid: self.adapter.update_session(self.name, lambda cur: setattr(cur, "session_id", sid)),
             )
             self._runtime_token = s.token
             return self._runtime
 
     def _mark_running_sync(self, label: Optional[str], cell_title: Optional[str] = None) -> None:
-        self._busy_label = label
-
         def _apply(cur: SessionState) -> None:
             cur.running = label
             if label:
@@ -200,19 +174,10 @@ class SessionActor:
             errors: List[str] = []
             for out in outputs:
                 if out.get("output_type") == "stream":
-                    if out.get("name") == "stderr":
-                        stderr_parts.append(str(out.get("text", "")))
-                    else:
-                        stdout_parts.append(str(out.get("text", "")))
+                    (stderr_parts if out.get("name") == "stderr" else stdout_parts).append(str(out.get("text", "")))
                 elif out.get("output_type") == "error":
                     errors.append(f"{out.get('ename', 'Error')}: {out.get('evalue', '')}")
-            return {
-                "ok": len(errors) == 0,
-                "origin": origin,
-                "stdout": "".join(stdout_parts),
-                "stderr": "".join(stderr_parts),
-                "errors": errors,
-            }
+            return {"ok": not errors, "origin": origin, "stdout": "".join(stdout_parts), "stderr": "".join(stderr_parts), "errors": errors}
         except BaseException as exc:
             self._invalidate_runtime_sync()
             msg = redact_secrets(str(exc))
@@ -221,12 +186,10 @@ class SessionActor:
             return {"ok": False, "errorKind": kind, "error": msg}
 
     async def run_silent(self, code: str, *, origin: str, timeout_sec: float = 20.0) -> Dict[str, Any]:
-        """Run lightweight non-history code only when kernel is currently IDLE."""
         if self._exec_lock.locked():
             return {"ok": False, "skipped": True, "reason": "busy"}
         async with self._exec_lock:
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(self._io_pool, self._run_silent_sync, code, origin, timeout_sec)
+            return await asyncio.get_running_loop().run_in_executor(self._io_pool, self._run_silent_sync, code, origin, timeout_sec)
 
     def _execute_sync(
         self,
@@ -234,17 +197,16 @@ class SessionActor:
         run_id: str,
         code: Optional[str],
         file_path: Optional[str],
+        cells: Optional[List[Dict[str, Any]]],
         origin: str,
         cell_id: Optional[str],
         env_vars: Optional[Dict[str, str]],
         argv: Optional[List[str]],
         timeout_sec: Optional[float],
-        output_notebook: bool,
         save_images_dir: Optional[str],
         log_history: bool,
     ) -> Dict[str, Any]:
         started_ms = now_ms()
-        self._active_run_id = run_id
         self._exec_counter += 1
         exec_count = self._exec_counter
         label = os.path.basename(file_path) if file_path else (f"cell:{cell_id}" if cell_id else origin)
@@ -269,12 +231,10 @@ class SessionActor:
         all_stderr: List[str] = []
         all_errors: List[Dict[str, Any]] = []
         ui_outputs: List[Dict[str, Any]] = []
-        nb_outputs: List[Dict[str, Any]] = []
+        cell_outputs: List[Dict[str, Any]] = []
         exit_code = 0
-        output_nb_path: Optional[str] = None
 
         def handle_single_output(out: Dict[str, Any]) -> None:
-            nb_outputs.append(out)
             evt = _summarize_output(out)
             if evt is None:
                 return
@@ -311,70 +271,29 @@ class SessionActor:
             rt = self._ensure_runtime_sync()
             prelude = _build_env_prelude(env_vars)
 
-            if file_path:
-                abs_path = os.path.abspath(os.path.expanduser(file_path))
-                if not os.path.isfile(abs_path):
-                    raise FileNotFoundError(f"Local file not found: {abs_path}")
-
-                if abs_path.lower().endswith(".ipynb"):
-                    if prelude:
-                        rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
-                    nb = nbformat.read(abs_path, as_version=4)
-                    for idx, cell in enumerate(nb.cells):
-                        if cell.cell_type != "code" or not (cell.source or "").strip():
-                            continue
-                        src = cell.source or ""
-                        m = _TITLE_RE.search(src)
-                        title = m.group(1).strip() if m else f"cell-{idx + 1}"
-                        self._mark_running_sync(os.path.basename(abs_path), title)
-                        self._emit(
-                            "exec_event",
-                            {
-                                "sessionName": self.name,
-                                "runId": run_id,
-                                "origin": origin,
-                                "event": "cell_start",
-                                "cellIndex": idx,
-                                "title": title,
-                                "code": src,
-                                "timestamp": now_ms(),
-                            },
-                        )
-                        outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
-                        cell.outputs = [n for o in outs if (n := to_nbformat_output(o)) is not None]
-                        if log_history:
-                            self.adapter.history.log_event(
-                                self.name,
-                                "execution",
-                                {
-                                    "origin": origin,
-                                    "run_id": run_id,
-                                    "file": abs_path,
-                                    "cell": title,
-                                    "code": src,
-                                    "outputs": [o for o in outs if "data" not in o or "text/plain" in (o.get("data") or {})],
-                                },
-                            )
-                        cell_errs = [o for o in outs if o.get("output_type") == "error"]
-                        if cell_errs:
-                            last_err = cell_errs[-1]
-                            exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
-                            if exit_code != 0:
-                                break
-                    if output_notebook:
-                        base, _ = os.path.splitext(abs_path)
-                        output_nb_path = f"{base}_output.ipynb"
-                        nbformat.write(nb, output_nb_path)
-                else:
-                    with open(abs_path, "r", encoding="utf-8") as f:
-                        src = f.read()
-                    effective_argv = [abs_path, *[str(a) for a in argv]] if argv is not None else [abs_path]
-                    full_code = _build_script_runner_code(src, filename=abs_path, env_vars=env_vars, argv=effective_argv)
-                    outs = rt.execute_code(full_code, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
-                    errs = [o for o in outs if o.get("output_type") == "error"]
-                    if errs:
-                        last_err = errs[-1]
-                        exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+            if cells is not None:
+                if prelude:
+                    rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
+                for cell in cells:
+                    idx = int(cell.get("cellIndex", 0))
+                    title = str(cell.get("title") or f"cell-{idx + 1}")
+                    src = str(cell.get("code") or "")
+                    self._mark_running_sync(os.path.basename(file_path or "notebook.ipynb"), title)
+                    self._emit(
+                        "exec_event",
+                        {
+                            "sessionName": self.name,
+                            "runId": run_id,
+                            "origin": origin,
+                            "event": "cell_start",
+                            "cellIndex": idx,
+                            "title": title,
+                            "code": src,
+                            "timestamp": now_ms(),
+                        },
+                    )
+                    outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
+                    cell_outputs.append({"cellIndex": idx, "outputs": outs})
                     if log_history:
                         self.adapter.history.log_event(
                             self.name,
@@ -382,11 +301,43 @@ class SessionActor:
                             {
                                 "origin": origin,
                                 "run_id": run_id,
-                                "file": abs_path,
+                                "file": file_path,
+                                "cell": title,
                                 "code": src,
-                                "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
+                                "outputs": [o for o in outs if "data" not in o or "text/plain" in (o.get("data") or {})],
                             },
                         )
+                    errs = [o for o in outs if o.get("output_type") == "error"]
+                    if errs:
+                        last_err = errs[-1]
+                        exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+                        if exit_code != 0:
+                            break
+            elif file_path:
+                abs_path = os.path.abspath(os.path.expanduser(file_path))
+                if not os.path.isfile(abs_path):
+                    raise FileNotFoundError(f"Local file not found: {abs_path}")
+                with open(abs_path, "r", encoding="utf-8") as f:
+                    src = f.read()
+                effective_argv = [abs_path, *[str(a) for a in argv]] if argv is not None else [abs_path]
+                full_code = _build_script_runner_code(src, filename=abs_path, env_vars=env_vars, argv=effective_argv)
+                outs = rt.execute_code(full_code, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
+                errs = [o for o in outs if o.get("output_type") == "error"]
+                if errs:
+                    last_err = errs[-1]
+                    exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+                if log_history:
+                    self.adapter.history.log_event(
+                        self.name,
+                        "execution",
+                        {
+                            "origin": origin,
+                            "run_id": run_id,
+                            "file": abs_path,
+                            "code": src,
+                            "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
+                        },
+                    )
             else:
                 if prelude:
                     rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
@@ -423,9 +374,8 @@ class SessionActor:
                 "stderr": "".join(all_stderr),
                 "errors": all_errors,
                 "outputs": ui_outputs,
-                "nbOutputs": nb_outputs,
+                "cellOutputs": cell_outputs,
                 "savedImages": saved_images,
-                "outputNotebook": output_nb_path,
             }
             self._emit(
                 "exec_event",
@@ -441,7 +391,6 @@ class SessionActor:
                         "exitCode": exit_code,
                         "durationMs": duration_ms,
                         "savedImages": saved_images,
-                        "outputNotebook": output_nb_path,
                     },
                     "timestamp": now_ms(),
                 },
@@ -476,46 +425,18 @@ class SessionActor:
                 "stderr": "".join(all_stderr),
                 "errors": all_errors + [{"type": "error", "ename": "RuntimeError", "evalue": msg, "traceback": []}],
                 "outputs": ui_outputs,
-                "nbOutputs": nb_outputs,
+                "cellOutputs": cell_outputs,
                 "savedImages": saved_images,
                 "error": msg,
             }
         finally:
-            self._active_run_id = None
             self._mark_running_sync(None)
 
-    async def execute(
-        self,
-        *,
-        run_id: str,
-        code: Optional[str] = None,
-        file_path: Optional[str] = None,
-        origin: str = "sidebar",
-        cell_id: Optional[str] = None,
-        env_vars: Optional[Dict[str, str]] = None,
-        argv: Optional[List[str]] = None,
-        timeout_sec: Optional[float] = None,
-        output_notebook: bool = True,
-        save_images_dir: Optional[str] = None,
-        log_history: bool = True,
-    ) -> Dict[str, Any]:
+    async def execute(self, **kwargs: Any) -> Dict[str, Any]:
         async with self._exec_lock:
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(
+            return await asyncio.get_running_loop().run_in_executor(
                 self._exec_pool,
-                lambda: self._execute_sync(
-                    run_id=run_id,
-                    code=code,
-                    file_path=file_path,
-                    origin=origin,
-                    cell_id=cell_id,
-                    env_vars=env_vars,
-                    argv=argv,
-                    timeout_sec=timeout_sec,
-                    output_notebook=output_notebook,
-                    save_images_dir=save_images_dir,
-                    log_history=log_history,
-                ),
+                lambda: self._execute_sync(**kwargs),
             )
 
     def _interrupt_sync(self) -> Dict[str, Any]:
@@ -530,14 +451,7 @@ class SessionActor:
             return {"ok": False, "error": redact_secrets(str(exc))}
 
     async def interrupt(self) -> Dict[str, Any]:
-        loop = asyncio.get_running_loop()
-        return await loop.run_in_executor(self._io_pool, self._interrupt_sync)
-
-    def _restart_sync(self) -> Dict[str, Any]:
-        rt = self._ensure_runtime_sync()
-        rt.restart(timeout=30)
-        self.adapter.history.log_event(self.name, "automation", {"op": "restart_kernel"})
-        return {"ok": True, "sessionName": self.name}
+        return await asyncio.get_running_loop().run_in_executor(self._io_pool, self._interrupt_sync)
 
     async def restart_kernel(self) -> Dict[str, Any]:
         if self._exec_lock.locked():
@@ -547,11 +461,15 @@ class SessionActor:
         except asyncio.TimeoutError:
             return {"ok": False, "error": "Session is busy and did not release lock."}
         try:
-            loop = asyncio.get_running_loop()
-            return await loop.run_in_executor(self._io_pool, self._restart_sync)
+            def _restart() -> Dict[str, Any]:
+                rt = self._ensure_runtime_sync()
+                rt.restart(timeout=30)
+                self.adapter.history.log_event(self.name, "automation", {"op": "restart_kernel"})
+                return {"ok": True, "sessionName": self.name}
+
+            return await asyncio.get_running_loop().run_in_executor(self._io_pool, _restart)
         except BaseException as exc:
-            loop = asyncio.get_running_loop()
-            await loop.run_in_executor(self._io_pool, self._invalidate_runtime_sync)
+            await asyncio.get_running_loop().run_in_executor(self._io_pool, self._invalidate_runtime_sync)
             return {"ok": False, "error": redact_secrets(str(exc))}
         finally:
             self._exec_lock.release()

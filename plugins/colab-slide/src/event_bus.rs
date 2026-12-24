@@ -91,7 +91,7 @@ impl EventBus {
         self.snapshot(cursor).0
     }
 
-    pub fn handle_worker_event(&self, event_type: &str, raw_data: Value) {
+    pub fn handle_runtime_event(&self, event_type: &str, raw_data: Value) {
         let data = if raw_data.is_object() {
             raw_data
         } else {
@@ -421,15 +421,15 @@ mod tests {
         let bus = EventBus::new();
         let cancel = CancelToken::default();
 
-        bus.handle_worker_event(
+        bus.handle_runtime_event(
             "exec_event",
             json!({ "sessionName": "s1", "runId": "r1", "event": "started", "label": "cell", "origin": "sidebar" }),
         );
-        bus.handle_worker_event(
+        bus.handle_runtime_event(
             "exec_event",
             json!({ "sessionName": "s1", "runId": "r1", "event": "output", "output": { "type": "stream", "name": "stdout", "text": "hi\n" } }),
         );
-        bus.handle_worker_event(
+        bus.handle_runtime_event(
             "exec_event",
             json!({ "sessionName": "s1", "runId": "r1", "event": "finished", "result": { "ok": true, "exitCode": 0 } }),
         );
@@ -444,7 +444,7 @@ mod tests {
         let p_future = bus.poll(999, 0, &cancel);
         assert_eq!(p_future["reset"], true);
 
-        bus.handle_worker_event("session_removed", json!({ "name": "s1" }));
+        bus.handle_runtime_event("session_removed", json!({ "name": "s1" }));
         assert!(bus.get_console_items("s1").is_empty());
         assert!(!bus.has_console_history("s1"));
     }

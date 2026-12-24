@@ -1,4 +1,4 @@
-//! End-to-end MCP stdio integration test for `colab-slide` using a mock Python worker.
+//! End-to-end MCP stdio integration test for `colab-slide` (Rust RuntimeEngine + slim mock shim).
 
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -7,7 +7,7 @@ use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-const MOCK_WORKER_PY: &str = r#"import json, os, sys, threading
+const MOCK_SHIM_PY: &str = r#"import json, os, sys, threading
 out = os.fdopen(os.dup(sys.stdout.fileno()), "wb", buffering=0)
 sys.stdout = sys.stderr
 lock = threading.Lock()
@@ -15,43 +15,25 @@ def send(obj):
     with lock:
         out.write((json.dumps(obj) + "\n").encode())
         out.flush()
-profiles = []
 for raw in sys.stdin.buffer:
     req = json.loads(raw.decode())
     rid, m, p = req.get("id"), req.get("method"), req.get("params") or {}
     if m == "shutdown":
         send({"id": rid, "ok": True, "result": {"ok": True}})
         break
-    if m == "get_overview":
-        send({"id": rid, "ok": True, "result": {
-            "usage": {"ok": True, "balance": 42.5, "rateHourly": 1.2, "assignmentsCount": 1, "estimatedHours": 35.4, "sampledAt": 1000},
-            "ccuHistory": [{"timestamp": 1000, "balance": 42.5, "rateHourly": 1.2, "assignmentsCount": 1}],
-            "sessions": [{"name": "s1", "endpoint": "ep1", "variant": "GPU", "accelerator": "L4", "hardwareLabel": "L4", "machineShape": "STANDARD", "shapeLabel": "Standard", "status": "idle", "isOrphan": False, "webUrl": "https://colab.research.google.com"}],
-            "orphans": [], "queues": [], "jobs": [], "pendingCleanupJobs": [], "profiles": profiles,
-            "settings": {"authProvider": "oauth2", "publicApi": None, "probeIntervalSec": 60, "preferSshProbe": True, "defaultKeepAliveMode": "kernel", "defaultKeepAliveIntervalMin": 10, "defaultKeepAliveMaxHours": 4, "lowCcuWarnThreshold": 10, "lowCcuAutoStopEnabled": False, "lowCcuAutoStopThreshold": 2},
-            "diagnostics": None, "alerts": [], "serverTime": 1000
-        }})
-    elif m == "profile_upsert":
-        prof = dict(p["profile"]); prof.setdefault("id", "p1")
-        profiles[:] = [prof]
-        send({"event": "profile_updated", "data": {"profiles": profiles}})
-        send({"id": rid, "ok": True, "result": {"ok": True, "profile": prof}})
-    elif m == "profile_list":
-        send({"id": rid, "ok": True, "result": {"ok": True, "profiles": profiles}})
+    if m == "get_usage":
+        send({"id": rid, "ok": True, "result": {"ok": True, "balance": 42.5, "rateHourly": 1.2, "assignmentsCount": 1, "estimatedHours": 35.4, "sampledAt": 1000}})
+    elif m == "sync_sessions":
+        send({"id": rid, "ok": True, "result": {"ok": True, "sessions": [{"name": "s1", "endpoint": "ep1", "variant": "GPU", "accelerator": "L4", "machineShape": "STANDARD", "shapeLabel": "Standard", "hardwareLabel": "L4", "status": "idle", "isOrphan": False, "webUrl": "https://colab.research.google.com"}], "orphans": [], "pruned": []}})
     elif m == "execute":
         send({"event": "exec_event", "data": {"sessionName": p["name"], "runId": p["runId"], "origin": "sidebar", "event": "started", "label": "cell", "timestamp": 1000}})
         send({"event": "exec_event", "data": {"sessionName": p["name"], "runId": p["runId"], "origin": "sidebar", "event": "output", "output": {"type": "stream", "name": "stdout", "text": "hello\n" + ("X" * 200000 if p.get("code") == "big" else "")}, "timestamp": 1001}})
         send({"event": "exec_event", "data": {"sessionName": p["name"], "runId": p["runId"], "origin": "sidebar", "event": "finished", "result": {"ok": True, "exitCode": 0, "durationMs": 1}, "timestamp": 1002}})
         send({"id": rid, "ok": True, "result": {"ok": True, "sessionName": p["name"], "runId": p["runId"], "origin": "sidebar", "exitCode": 0, "durationMs": 1, "stdout": "hello\n", "stderr": "", "errors": [], "outputs": [{"type": "stream", "name": "stdout", "text": "hello\n"}], "savedImages": []}})
-    elif m == "notebook_save":
-        send({"id": rid, "ok": True, "result": {"ok": False, "conflict": True, "diskHash": "h2", "diskMtimeMs": 2000, "diskNotebook": {"nbformat": 4, "nbformatMinor": 5, "metadata": {}, "cells": []}}})
-    elif m == "touch_viewer":
-        send({"id": rid, "ok": True, "result": {"ok": True}})
     elif m == "get_history":
         send({"id": rid, "ok": True, "result": {"ok": True, "events": []}})
     elif m == "stop_session":
-        send({"event": "session_removed", "data": {"name": p["name"]}})
-        send({"id": rid, "ok": True, "result": {"ok": True, "name": p["name"]}})
+        send({"id": rid, "ok": True, "result": {"ok": True, "name": p.get("name"), "endpoint": "ep1"}})
     else:
         send({"id": rid, "ok": True, "result": {"ok": True}})
 "#;
@@ -64,10 +46,11 @@ struct McpClient {
 }
 
 impl McpClient {
-    fn spawn(worker_script: &std::path::Path) -> Self {
+    fn spawn(worker_script: &std::path::Path, slide_home: &std::path::Path) -> Self {
         let mut child = Command::new(env!("CARGO_BIN_EXE_colab-slide"))
             .arg("mcp")
             .env("COLAB_SLIDE_WORKER_SCRIPT", worker_script)
+            .env("COLAB_SLIDE_HOME", slide_home)
             .env("COLAB_PYTHON_BIN", "python3")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -124,14 +107,17 @@ impl McpClient {
 }
 
 #[test]
-fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
+fn mcp_gateway_runs_native_engine_and_bridges_slim_mock_shim() {
     let nanos = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
     let dir = std::env::temp_dir().join(format!("cs-rs-mock-{}-{nanos}", std::process::id()));
-    fs::create_dir_all(&dir).unwrap();
-    let worker_path = dir.join("mock_worker.py");
-    fs::write(&worker_path, MOCK_WORKER_PY).unwrap();
+    let slide_home = dir.join("home");
+    fs::create_dir_all(&slide_home).unwrap();
+    let worker_path = dir.join("mock_shim.py");
+    fs::write(&worker_path, MOCK_SHIM_PY).unwrap();
+    let nb_path = dir.join("test.ipynb");
+    fs::write(&nb_path, r#"{"nbformat":4,"nbformat_minor":5,"metadata":{},"cells":[]}"#).unwrap();
 
-    let mut client = McpClient::spawn(&worker_path);
+    let mut client = McpClient::spawn(&worker_path, &slide_home);
 
     // 1. Protocol negotiation
     let init = client.call("initialize", json!({ "protocolVersion": "2025-06-18" }));
@@ -151,29 +137,13 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
         .filter_map(|t| t.get("name").and_then(Value::as_str))
         .collect();
     for expected in [
-        "colab_slide",
-        "colab_start",
-        "colab_status",
-        "colab_new",
-        "colab_stop",
-        "colab_exec",
-        "colab_wait",
-        "colab_interrupt",
-        "colab_keepalive",
-        "colab_run_job",
-        "colab_files",
-        "colab_export_log",
-        "colab_url",
-        "colab_profile",
-        "ui_poll_events",
-        "ui_overview",
-        "ui_session_detail",
-        "ui_action",
+        "colab_slide", "colab_start", "colab_status", "colab_new", "colab_stop",
+        "colab_exec", "colab_wait", "colab_interrupt", "colab_keepalive",
+        "colab_run_job", "colab_files", "colab_export_log", "colab_url",
+        "colab_profile", "ui_poll_events", "ui_overview", "ui_session_detail", "ui_action",
     ] {
         assert!(names.contains(expected), "missing tool {expected}");
     }
-    assert!(!names.contains("colab_monitor"));
-    assert!(!names.contains("app_notebook_open"));
 
     // 3. UI resource & quality gates
     let res_list = client.call("resources/list", json!({}));
@@ -186,11 +156,16 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
     assert!(html.contains("color-scheme"));
     assert!(!html.to_ascii_lowercase().contains("zod"));
 
-    // 4. Entrypoint returns cached overview
+    // 4. Native lazy cold-start returns cached overview without touching Python shim
     let slide = client.call("tools/call", json!({ "name": "colab_slide", "arguments": {} }));
-    assert_eq!(slide["structuredContent"]["usage"]["balance"], 42.5);
+    assert_eq!(slide["structuredContent"]["usage"]["ok"], false);
 
-    // 5. Profile save emits profile_updated captured by ui_poll_events
+    // 5. Explicit refresh pulls usage & sessions from slim Python shim
+    let ov_ref = client.call("tools/call", json!({ "name": "ui_overview", "arguments": { "refresh": true } }));
+    assert_eq!(ov_ref["structuredContent"]["usage"]["balance"], 42.5);
+    assert_eq!(ov_ref["structuredContent"]["sessions"][0]["name"], "s1");
+
+    // 6. Native Rust profile save persists & emits profile_updated
     let prof = client.call(
         "tools/call",
         json!({
@@ -202,6 +177,7 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
         }),
     );
     assert_ne!(prof.get("isError").and_then(Value::as_bool), Some(true));
+    assert!(slide_home.join("profiles.json").is_file());
 
     let poll = client.call(
         "tools/call",
@@ -210,7 +186,7 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
     let events = poll["structuredContent"]["events"].as_array().unwrap();
     assert!(events.iter().any(|e| e["type"] == "profile_updated"));
 
-    // 6. Notebook SHA-256 conflict payload passes through intact
+    // 7. Native Rust SHA-256 optimistic lock conflict detection
     let nb_conflict = client.call(
         "tools/call",
         json!({
@@ -219,15 +195,15 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
                 "action": "notebook_save",
                 "sessionName": "s1",
                 "location": "local",
-                "path": "/tmp/x.ipynb",
+                "path": nb_path.to_string_lossy(),
                 "notebook": { "nbformat": 4, "nbformatMinor": 5, "metadata": {}, "cells": [] },
-                "expectedHash": "h1"
+                "expectedHash": "stale-hash"
             }
         }),
     );
     assert_eq!(nb_conflict["structuredContent"]["conflict"], true);
 
-    // 7. Run cell (normal + >200 KiB multi-chunk JSONL frame)
+    // 8. Run cell (normal + >200 KiB multi-chunk JSONL frame)
     let cell_res = client.call(
         "tools/call",
         json!({
@@ -247,7 +223,7 @@ fn mcp_gateway_negotiates_lists_tools_serves_ui_and_bridges_mock_worker() {
     );
     assert_eq!(big_res["structuredContent"]["ok"], true);
 
-    // 8. Console history populated, then session_removed evicts EventBus cache
+    // 9. Console history populated, then stop clears EventBus cache
     let detail_before = client.call(
         "tools/call",
         json!({ "name": "ui_session_detail", "arguments": { "sessionName": "s1" } }),

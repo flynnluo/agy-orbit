@@ -1,10 +1,15 @@
-//! Colab Slide binary: pure-Rust MCP stdio gateway supervising the Python asyncio Colab worker.
+//! Colab Slide binary: Rust RuntimeEngine + MCP stdio gateway with lazy Python `colab_cli` shim.
 
 mod event_bus;
 mod formatters;
 mod mcp;
+mod notebook;
+mod probe;
+mod schedulers;
+mod shim;
+mod ssh;
+mod store;
 mod types;
-mod worker;
 
 use mcp::{handle_request, GatewayState};
 use orbit_mcp::serve_stdio;

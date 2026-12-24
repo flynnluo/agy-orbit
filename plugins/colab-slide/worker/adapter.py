@@ -6,8 +6,12 @@ from datetime import datetime, timezone
 import importlib.metadata
 import json
 import os
+from pathlib import Path
+import re
+import shutil
 import sys
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 import urllib.error
 import urllib.parse
@@ -35,8 +39,42 @@ from colab_cli.history import HistoryLogger
 from colab_cli.state import SessionState, SettingsStore, StateStore
 from colab_cli.utils import get_status_code
 
-from protocol import build_web_url, now_ms, redact_secrets
-from ssh_runner import detect_ssh_env, resolve_colab_bin
+_SECRET_RE = re.compile(
+    r"(?i)(token|access_token|refresh_token|client_secret|authorization|cookie)"
+    r"([\"']?\s*[:=]\s*[\"']?)((?:bearer\s+)?[^\"'\s&,\r\n]{6,})"
+)
+_GOOGLE_TOKEN_RE = re.compile(r"\b(?:ya29\.[A-Za-z0-9._-]{10,}|1//[A-Za-z0-9._-]{10,})\b")
+
+
+def now_ms() -> int:
+    return int(time.time() * 1000)
+
+
+def redact_secrets(text: str) -> str:
+    if not text:
+        return ""
+    out = _SECRET_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}REDACTED", text)
+    return _GOOGLE_TOKEN_RE.sub("REDACTED", out)
+
+
+def build_web_url(endpoint: str, host: str = "https://colab.research.google.com") -> str:
+    host_clean = host.rstrip("/")
+    backend_path = f"/tun/m/{endpoint}"
+    dbu_value = urllib.parse.quote(backend_path, safe="")
+    return f"{host_clean}/notebooks/empty.ipynb?dbu={dbu_value}#datalabBackendUrl={host_clean}{backend_path}"
+
+
+def resolve_colab_bin(explicit: Optional[str] = None) -> Optional[str]:
+    for candidate in (
+        explicit,
+        os.environ.get("COLAB_BIN"),
+        shutil.which("colab"),
+        str(Path(sys.executable).with_name("colab")),
+    ):
+        cand = candidate.strip() if isinstance(candidate, str) else ""
+        if cand and os.path.isfile(cand) and os.access(cand, os.X_OK):
+            return cand
+    return None
 
 GPU_MAP: Dict[str, Accelerator] = {
     "t4": Accelerator.T4,
@@ -196,7 +234,6 @@ class ColabAdapter:
             "colabCliVersion": _pkg_version("google-colab-cli"),
             "jkcVersion": _pkg_version("jupyter-kernel-client"),
             "config": self.get_config(),
-            "ssh": detect_ssh_env(),
         }
 
     def get_usage(self) -> Dict[str, Any]:
@@ -709,7 +746,6 @@ class ColabAdapter:
 
     def diagnostics(self, check_tokeninfo: bool = True) -> Dict[str, Any]:
         cfg = self.get_config()
-        ssh_info = detect_ssh_env(force_refresh=True)
         auth_info: Dict[str, Any] = {
             "provider": self.auth_provider.value,
             "ok": False,
@@ -783,5 +819,4 @@ class ColabAdapter:
             "jkcVersion": _pkg_version("jupyter-kernel-client"),
             "config": cfg,
             "auth": auth_info,
-            "ssh": ssh_info,
         }

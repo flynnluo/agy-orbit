@@ -1,13 +1,14 @@
-//! Persistent LF-JSONL client supervising the Python asyncio Colab runtime worker.
+//! Lazy persistent LF-JSONL client supervising the slim Python `colab_cli` RPC shim.
 
+use crate::ssh::sibling_colab_for;
 use crate::types::now_ms;
+use orbit_agy::proc::is_executable;
 use orbit_mcp::CancelToken;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
-use std::os::unix::fs::PermissionsExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
@@ -72,7 +73,7 @@ enum WaitOutcome {
     TimedOut,
 }
 
-struct WorkerState {
+struct ShimState {
     stdin: Option<ChildStdin>,
     child: Option<Arc<Mutex<Child>>>,
     next_id: u64,
@@ -86,32 +87,13 @@ struct WorkerState {
     generation: u64,
 }
 
-pub struct WorkerClient {
-    python_bin: String,
-    worker_script: PathBuf,
-    sibling_colab: Option<PathBuf>,
-    state: Arc<Mutex<WorkerState>>,
+pub struct ShimClient {
+    pub python_bin: String,
+    pub worker_script: PathBuf,
+    pub sibling_colab: Option<PathBuf>,
+    state: Arc<Mutex<ShimState>>,
     on_event: EventCallback,
     on_exit: ExitCallback,
-}
-
-fn is_executable(path: &Path) -> bool {
-    if !path.is_file() {
-        return false;
-    }
-    fs::metadata(path)
-        .map(|m| m.permissions().mode() & 0o111 != 0)
-        .unwrap_or(false)
-}
-
-fn sibling_colab_for(py: &str) -> Option<PathBuf> {
-    let p = Path::new(py);
-    let cand = p.parent()?.join("colab");
-    if is_executable(&cand) {
-        Some(cand)
-    } else {
-        None
-    }
 }
 
 fn resolve_python_bin() -> String {
@@ -121,7 +103,6 @@ fn resolve_python_bin() -> String {
             return trimmed.to_owned();
         }
     }
-
     let mut path_pythons: Vec<String> = Vec::new();
     if let Ok(path_var) = std::env::var("PATH") {
         for dir in std::env::split_paths(&path_var) {
@@ -135,9 +116,7 @@ fn resolve_python_bin() -> String {
             }
         }
     }
-
-    // Check macOS Python.framework installs (descending version string) preferring sibling `colab`.
-    let fw_root = Path::new("/Library/Frameworks/Python.framework/Versions");
+    let fw_root = std::path::Path::new("/Library/Frameworks/Python.framework/Versions");
     if let Ok(entries) = fs::read_dir(fw_root) {
         let mut versions: Vec<(String, PathBuf)> = entries
             .filter_map(Result::ok)
@@ -147,11 +126,7 @@ fn resolve_python_bin() -> String {
                     return None;
                 }
                 let py = e.path().join("bin/python3");
-                if is_executable(&py) {
-                    Some((name, py))
-                } else {
-                    None
-                }
+                is_executable(&py).then_some((name, py))
             })
             .collect();
         versions.sort_by(|a, b| b.0.cmp(&a.0));
@@ -162,14 +137,13 @@ fn resolve_python_bin() -> String {
             }
         }
     }
-
     let mut fallbacks = vec![
         PathBuf::from("/opt/homebrew/bin/python3"),
         PathBuf::from("/usr/local/bin/python3"),
     ];
-    if let Ok(home) = std::env::var("HOME") {
-        fallbacks.push(Path::new(&home).join(".local/bin/python3"));
-        fallbacks.push(Path::new(&home).join(".pyenv/shims/python3"));
+    if let Some(home) = orbit_agy::paths::home_dir() {
+        fallbacks.push(home.join(".local/bin/python3"));
+        fallbacks.push(home.join(".pyenv/shims/python3"));
     }
     for cand in fallbacks {
         if is_executable(&cand) {
@@ -179,11 +153,7 @@ fn resolve_python_bin() -> String {
             }
         }
     }
-
-    path_pythons
-        .into_iter()
-        .next()
-        .unwrap_or_else(|| "python3".to_owned())
+    path_pythons.into_iter().next().unwrap_or_else(|| "python3".to_owned())
 }
 
 fn resolve_worker_script() -> PathBuf {
@@ -208,7 +178,7 @@ fn resolve_worker_script() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("worker/main.py")
 }
 
-impl WorkerClient {
+impl ShimClient {
     pub fn new(on_event: EventCallback, on_exit: ExitCallback) -> Self {
         let python_bin = resolve_python_bin();
         let sibling_colab = sibling_colab_for(&python_bin);
@@ -217,7 +187,7 @@ impl WorkerClient {
             python_bin,
             worker_script,
             sibling_colab,
-            state: Arc::new(Mutex::new(WorkerState {
+            state: Arc::new(Mutex::new(ShimState {
                 stdin: None,
                 child: None,
                 next_id: 1,
@@ -244,7 +214,7 @@ impl WorkerClient {
         let wait_ms = {
             let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.closing {
-                return Err("Worker client is shutting down.".to_owned());
+                return Err("Shim client is shutting down.".to_owned());
             }
             if st.stdin.is_some() {
                 0
@@ -258,7 +228,7 @@ impl WorkerClient {
 
         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
         if st.closing {
-            return Err("Worker client is shutting down.".to_owned());
+            return Err("Shim client is shutting down.".to_owned());
         }
         if st.stdin.is_none() {
             let mut cmd = Command::new(&self.python_bin);
@@ -274,14 +244,14 @@ impl WorkerClient {
             }
             let mut child = cmd.spawn().map_err(|e| {
                 format!(
-                    "Failed to spawn Python worker ({} -u {}): {e}",
+                    "Failed to spawn Python shim ({} -u {}): {e}",
                     self.python_bin,
                     self.worker_script.display()
                 )
             })?;
-            let stdin = child.stdin.take().ok_or("Python worker stdin unavailable")?;
-            let stdout = child.stdout.take().ok_or("Python worker stdout unavailable")?;
-            let stderr = child.stderr.take().ok_or("Python worker stderr unavailable")?;
+            let stdin = child.stdin.take().ok_or("Python shim stdin unavailable")?;
+            let stdout = child.stdout.take().ok_or("Python shim stdout unavailable")?;
+            let stderr = child.stderr.take().ok_or("Python shim stderr unavailable")?;
 
             st.generation += 1;
             let gen = st.generation;
@@ -294,10 +264,9 @@ impl WorkerClient {
 
             let state_err = Arc::clone(&self.state);
             thread::Builder::new()
-                .name("cs-worker-stderr".to_owned())
+                .name("cs-shim-stderr".to_owned())
                 .spawn(move || {
-                    let reader = BufReader::new(stderr);
-                    for line in reader.lines().map_while(Result::ok) {
+                    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
                         let trimmed = line.trim();
                         if trimmed.is_empty() {
                             continue;
@@ -319,7 +288,7 @@ impl WorkerClient {
             let on_event = Arc::clone(&self.on_event);
             let on_exit = Arc::clone(&self.on_exit);
             thread::Builder::new()
-                .name("cs-worker-stdout".to_owned())
+                .name("cs-shim-stdout".to_owned())
                 .spawn(move || {
                     let mut reader = BufReader::new(stdout);
                     let mut line = String::new();
@@ -333,26 +302,19 @@ impl WorkerClient {
                                     continue;
                                 }
                                 let Ok(msg) = serde_json::from_str::<Value>(trimmed) else {
-                                    eprintln!(
-                                        "[colab-slide] [worker-client] dropped non-JSON frame: {}",
-                                        &trimmed[..trimmed.len().min(200)]
-                                    );
                                     continue;
                                 };
                                 if let Some(evt) = msg.get("event").and_then(Value::as_str) {
-                                    let data = msg.get("data").cloned().unwrap_or_else(|| json!({}));
-                                    on_event(evt, data);
+                                    on_event(evt, msg.get("data").cloned().unwrap_or_else(|| json!({})));
                                     continue;
                                 }
                                 if let Some(id) = msg.get("id").and_then(Value::as_u64) {
-                                    let entry = if let Ok(mut g) = state_out.lock() {
+                                    let entry = state_out.lock().ok().and_then(|mut g| {
                                         g.completed_any_rpc = true;
                                         g.consecutive_fast_exits = 0;
                                         g.next_allowed_spawn_ms = 0;
                                         g.pending.remove(&id)
-                                    } else {
-                                        None
-                                    };
+                                    });
                                     if let Some(p) = entry {
                                         let ok = msg.get("ok").and_then(Value::as_bool).unwrap_or(false);
                                         if ok {
@@ -361,7 +323,7 @@ impl WorkerClient {
                                             let err = msg
                                                 .get("error")
                                                 .and_then(Value::as_str)
-                                                .unwrap_or("Worker RPC failed")
+                                                .unwrap_or("Shim RPC failed")
                                                 .to_owned();
                                             p.resolve(Err(err));
                                         }
@@ -388,19 +350,12 @@ impl WorkerClient {
                         g.child = None;
                         let fast_exit =
                             now_ms().saturating_sub(g.last_spawn_ms) < FAST_EXIT_MS && !g.completed_any_rpc;
-                        let mut msg = format!("Python worker exited (status={status_desc})");
+                        let mut msg = format!("Python shim exited (status={status_desc})");
                         if fast_exit {
-                            let idx = g
-                                .consecutive_fast_exits
-                                .min(RESPAWN_BACKOFF_MS.len() - 1);
+                            let idx = g.consecutive_fast_exits.min(RESPAWN_BACKOFF_MS.len() - 1);
                             g.next_allowed_spawn_ms = now_ms() + RESPAWN_BACKOFF_MS[idx];
                             g.consecutive_fast_exits += 1;
-                            let tail: String = g
-                                .recent_stderr
-                                .iter()
-                                .cloned()
-                                .collect::<Vec<_>>()
-                                .join(" | ");
+                            let tail: String = g.recent_stderr.iter().cloned().collect::<Vec<_>>().join(" | ");
                             if !tail.is_empty() {
                                 let capped: String = tail.chars().take(400).collect();
                                 msg.push_str(&format!(" — stderr: {capped}"));
@@ -413,7 +368,6 @@ impl WorkerClient {
                         let waiters: Vec<Arc<PendingRpc>> = g.pending.drain().map(|(_, v)| v).collect();
                         (msg, waiters, !g.closing)
                     };
-
                     for w in waiters {
                         w.resolve(Err(exit_msg.clone()));
                     }
@@ -437,11 +391,11 @@ impl WorkerClient {
         let write_res = st
             .stdin
             .as_mut()
-            .ok_or_else(|| "Python worker stdin closed".to_owned())
+            .ok_or_else(|| "Python shim stdin closed".to_owned())
             .and_then(|s| {
                 s.write_all(payload.as_bytes())
                     .and_then(|()| s.flush())
-                    .map_err(|e| format!("Failed writing to Python worker: {e}"))
+                    .map_err(|e| format!("Failed writing to Python shim: {e}"))
             });
         if let Err(err) = write_res {
             st.pending.remove(&id);
@@ -479,7 +433,6 @@ impl WorkerClient {
         }
         let pending = Arc::new(PendingRpc::new());
         let id = self.ensure_started_and_send(method, &params, Some(Arc::clone(&pending)))?;
-
         match pending.wait(timeout_ms, cancel) {
             Ok(val) => Ok(val),
             Err(WaitOutcome::RpcError(err)) => Err(err),
@@ -488,14 +441,14 @@ impl WorkerClient {
                     st.pending.remove(&id);
                 }
                 self.send_cancel(id);
-                Err(format!("Worker RPC '{method}' cancelled."))
+                Err(format!("Shim RPC '{method}' cancelled."))
             }
             Err(WaitOutcome::TimedOut) => {
                 if let Ok(mut st) = self.state.lock() {
                     st.pending.remove(&id);
                 }
                 self.send_cancel(id);
-                Err(format!("Worker RPC '{method}' timed out after {timeout_ms}ms"))
+                Err(format!("Shim RPC '{method}' timed out after {timeout_ms}ms"))
             }
         }
     }
@@ -519,17 +472,13 @@ impl WorkerClient {
             }
             (st.child.clone(), ack)
         };
-
         if child_opt.is_none() {
             return;
         }
         let _ = pending_ack.wait(2_500, None);
-
-        // Close stdin to signal EOF to worker reader thread.
         if let Ok(mut st) = self.state.lock() {
             st.stdin = None;
         }
-
         if let Some(child_arc) = child_opt {
             let deadline = Instant::now() + Duration::from_millis(1_000);
             loop {
@@ -545,7 +494,7 @@ impl WorkerClient {
                         Err(_) => return,
                     }
                 }
-                thread::sleep(Duration::from_millis(25));
+                thread::sleep(Duration::from_millis(20));
             }
         }
     }
