@@ -1,0 +1,29 @@
+# Declarative plugin registry for agy-orbit.
+# Each plugin is a standalone project directly under the repository root.
+
+[[plugin]]
+id = "agy-nudge"
+dir = "agy-nudge"
+kind = "hook"
+has_ui = false
+preserve_files = ["settings.json"]
+extra_copy_dirs = []
+python_tests = ""
+
+[[plugin]]
+id = "agent-pulse"
+dir = "agent-pulse"
+kind = "mcp-app"
+has_ui = true
+preserve_files = []
+extra_copy_dirs = []
+python_tests = ""
+
+[[plugin]]
+id = "colab-slide"
+dir = "colab-slide"
+kind = "mcp-app"
+has_ui = true
+preserve_files = []
+extra_copy_dirs = ["worker"]
+python_tests = "tests/python"

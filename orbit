@@ -1,0 +1,12 @@
+#!/usr/bin/env sh
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)"
+BIN="$ROOT/orbit-cli/target/release/orbit-cli"
+
+if [ -x "$BIN" ] && [ "$BIN" -nt "$ROOT/orbit-cli/Cargo.toml" ] && [ "$BIN" -nt "$ROOT/orbit-cli/src/main.rs" ] && [ "$BIN" -nt "$ROOT/orbit-cli/src/manifest.rs" ]; then
+  exec "$BIN" "$@"
+fi
+
+cargo build --quiet --release --manifest-path "$ROOT/orbit-cli/Cargo.toml" --offline
+exec "$BIN" "$@"
