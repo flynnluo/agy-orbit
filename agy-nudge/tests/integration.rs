@@ -118,13 +118,13 @@ fn structured_kv_strict_chain_and_post_nudge_tracking() {
     assert!(lines1[6].starts_with("active_s: "));
     assert_eq!(lines1[7], "status: 无可见进展");
     assert_eq!(lines1[8], "format:");
-    assert_eq!(lines1[9], "▹ <一句自然进展>");
+    assert_eq!(lines1[9], "> › <一句自然进展>");
     assert!(lines1[10].starts_with("action: "));
     assert_eq!(lines1.len(), 11);
     assert!(!msg1.contains("若已汇报"));
 
     // Visible reply after level 1 resets streak to 0, so next silence starts at level 1/2 again.
-    fx.append_line(json!({"step_index":13,"type":"PLANNER_RESPONSE","created_at":format!("{BASE_TS}20Z"),"content":"▹ 已完成排查，继续修改"}));
+    fx.append_line(json!({"step_index":13,"type":"PLANNER_RESPONSE","created_at":format!("{BASE_TS}20Z"),"content":"> › 已完成排查，继续修改"}));
     assert_eq!(fx.run_hook(fx.payload("c1", 7, "go", "gemini-pro")), json!({}));
 
     for i in 7..13u64 {
@@ -136,9 +136,9 @@ fn structured_kv_strict_chain_and_post_nudge_tracking() {
     assert!(msg2.contains("\nlevel: 1/2\n"), "expected reset streak level 1: {msg2}");
     assert!(msg2.contains("\nanchor: content\n"), "expected content anchor: {msg2}");
     assert!(msg2.contains("\nstatus: 再次静默\n"), "expected 再次静默: {msg2}");
-    assert!(msg2.contains("\n▹ <一句自然进展>\n"));
+    assert!(msg2.contains("\n> › <一句自然进展>\n"));
 
-    // Ignoring level 1 escalates to level 2/2 with ◇ [Label] multi-line template.
+    // Ignoring level 1 escalates to level 2/2 with > **Label** multi-line template.
     for i in 13..19u64 {
         fx.append_line(json!({"step_index":2*i+1,"type":"PLANNER_RESPONSE","created_at":format!("2026-12-21T12:01:{:02}Z", (i-13)*2+1),"content":""}));
         fx.append_line(json!({"step_index":2*i+2,"type":"GENERIC","created_at":format!("2026-12-21T12:01:{:02}Z", (i-13)*2+2),"content":"ok"}));
@@ -150,11 +150,11 @@ fn structured_kv_strict_chain_and_post_nudge_tracking() {
     assert_eq!(lines3[4], "anchor: nudge");
     assert_eq!(lines3[7], "status: 仍未汇报");
     assert_eq!(lines3[8], "format:");
-    assert_eq!(lines3[9], "◇ [<English Label>]");
-    assert_eq!(lines3[10], "- Done: <事实>");
-    assert_eq!(lines3[11], "- Finding: <可选>");
-    assert_eq!(lines3[12], "- Blocker: <仅阻塞>");
-    assert_eq!(lines3[13], "- Next: <动作>");
+    assert_eq!(lines3[9], "> **<English Label>**");
+    assert_eq!(lines3[10], "> - Done: <事实>");
+    assert_eq!(lines3[11], "> - Finding: <可选>");
+    assert_eq!(lines3[12], "> - Blocker: <仅阻塞>");
+    assert_eq!(lines3[13], "> - Next: <动作>");
     assert!(lines3[14].starts_with("action: 立即随下批 tool call 按 format 输出阶段汇报"));
 
     // Ignoring level 2 hits cap_streak (not permanent turn cap).
@@ -166,7 +166,7 @@ fn structured_kv_strict_chain_and_post_nudge_tracking() {
     assert_eq!(fx.events().last().unwrap()["act"], "cap_streak");
 
     // Visible content recovers from cap_streak and allows the 4th nudge (total turn cap).
-    fx.append_line(json!({"step_index":51,"type":"PLANNER_RESPONSE","created_at":"2026-12-21T12:01:40Z","content":"◇ [Checkpoint]\n- Done: ok\n- Next: continue"}));
+    fx.append_line(json!({"step_index":51,"type":"PLANNER_RESPONSE","created_at":"2026-12-21T12:01:40Z","content":"> **Checkpoint**\n> - Done: ok\n> - Next: continue"}));
     assert_eq!(fx.run_hook(fx.payload("c1", 26, "go", "gemini-pro")), json!({}));
     for i in 26..32u64 {
         fx.append_line(json!({"step_index":2*i+1,"type":"PLANNER_RESPONSE","created_at":format!("2026-12-21T12:01:{:02}Z", 41 + (i-26)*2),"content":""}));
@@ -177,7 +177,7 @@ fn structured_kv_strict_chain_and_post_nudge_tracking() {
     assert!(msg4.contains("\nlevel: 1/2\n"), "expected recovered level 1: {msg4}");
 
     // Even after recovering streak again, hitting max_nudges_per_turn=4 returns cap/cap_fast.
-    fx.append_line(json!({"step_index":65,"type":"PLANNER_RESPONSE","created_at":"2026-12-21T12:02:00Z","content":"▹ 继续"}));
+    fx.append_line(json!({"step_index":65,"type":"PLANNER_RESPONSE","created_at":"2026-12-21T12:02:00Z","content":"> › 继续"}));
     assert_eq!(fx.run_hook(fx.payload("c1", 33, "go", "gemini-pro")), json!({}));
     for i in 33..39u64 {
         fx.append_line(json!({"step_index":2*i+1,"type":"PLANNER_RESPONSE","created_at":format!("2026-12-21T12:02:{:02}Z", 1 + (i-33)*2),"content":""}));
@@ -373,7 +373,7 @@ fn ever_seen_content_persists_strict_across_turns_for_same_model() {
     let fx = Fixture::new("ever-seen-strict");
     fx.append_line(json!({"step_index":0,"type":"USER_INPUT","created_at":format!("{BASE_TS}00Z"),"content":"t1"}));
     assert_eq!(fx.run_hook(fx.payload("e2", 0, "t1", "claude-sonnet")), json!({}));
-    fx.append_line(json!({"step_index":1,"type":"PLANNER_RESPONSE","created_at":format!("{BASE_TS}01Z"),"content":"▹ visible in turn 1"}));
+    fx.append_line(json!({"step_index":1,"type":"PLANNER_RESPONSE","created_at":format!("{BASE_TS}01Z"),"content":"> › visible in turn 1"}));
     assert_eq!(fx.run_hook(fx.payload("e2", 1, "t1", "claude-sonnet")), json!({}));
 
     // Turn 2 with same model: no visible text yet in turn 2, must still be strict.
