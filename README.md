@@ -1,6 +1,6 @@
 # agy-orbit
 
-[![License: MITNC-1.0](https://img.shields.io/badge/License-MITNC--1.0-red.svg)](LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 > Release **v0.1.0** · Standalone management framework for three **zero-compile-coupling** Antigravity plugins, a non-coupled native AGY design spec (`spec/`), and a self-contained Rust orchestrator (`orbit-cli/`).
 
@@ -20,7 +20,7 @@ Each plugin owns its own `Cargo.toml`, `Cargo.lock`, source tree, tests, optiona
 
 ```text
 agy-orbit/
-├── LICENSE             # MIT + NO CLAUDE License (MITNC-1.0)
+├── LICENSE             # MIT + No Capture License (MITNC-1.1)
 ├── plugins.toml        # Declarative registry parsed by orbit-cli
 ├── orbit               # Executable wrapper around orbit-cli/target/release/orbit-cli
 ├── orbit-cli/          # v0.1.0 · Standalone Rust CLI: list / build / install / bump / test / sync-spec / check / bench
@@ -82,9 +82,9 @@ Restart `agent-pulse` and `colab-slide` in Antigravity's **MCP Servers** setting
 
 ### `agy-nudge`
 - Lean `PreInvocation` hook with fast-path `stdin` handling, per-call active-time tracking, `no_ui_session` subagent filtering, and strict CLI diagnostics (`agy-nudge status [--json]`).
-- Lightweight hollow-glyph reporting contract (`plugin/rules/AGENTS.md` + `plugin/settings.json`):
-  - Single-line routine progress: `▹ <一句自然进展>`
-  - Key milestones / blockers: `◇ [<English Label>]` followed by concise `- Done:` / `- Finding:` / `- Blocker:` / `- Next:` bullets.
+- Lightweight blockquote reporting contract (`plugin/rules/AGENTS.md` + `plugin/settings.json`):
+  - Single-line routine progress: `> › <一句自然进展>`
+  - Key milestones / blockers: `> **<English Label>**` followed by concise `> - Done:` / `> - Finding:` / `> - Blocker:` / `> - Next:` bullets.
 - Existing `~/.gemini/config/plugins/agy-nudge/settings.json` is preserved across installs unless `--force` is passed.
 
 ### `agent-pulse`
@@ -105,10 +105,10 @@ All UI plugins consume host CSS variables (`--color-*`, `--font-sans`, `--font-m
 
 - **Decoupled standalone architecture**: `pi-slice` extracted; `agy-nudge`, `agent-pulse`, `colab-slide`, and `orbit-cli` ship as zero-coupling standalone crates under the repo root.
 - **Cross-ablation hardening & efficiency**: Incremental resume state persisted for `codex`/`pi`, `pricing.json` slimmed (`-49.5%`), single-transaction WAL sync, stricter stdio framing/cancellation guards, `colab-slide` `save_jobs` slice fix, `probe_now` aligned to `settings.probeIntervalSec`, and `agy-nudge` strict CLI / malformed config error logging.
-- **UI & visual polish**: Native AGY flat theme alignment, refreshed `agy-nudge` and `agent-pulse` logos, `agent-pulse` typography and bottom-row spacing trim, `colab-slide` single-bar header / multi-expand Settings / ECG keep-alive capsule, and lightweight `▹` / `◇ [<English Label>]` nudge glyphs.
+- **UI & visual polish**: Native AGY flat theme alignment, refreshed `agy-nudge` and `agent-pulse` logos, `agent-pulse` typography and bottom-row spacing trim, `colab-slide` single-bar header / multi-expand Settings / ECG keep-alive capsule, and lightweight `> ›` / `> **<English Label>**` blockquote progress formatting.
 
 ## License
 
-Licensed under the [**MIT + NO CLAUDE License (MITNC-1.0)**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.0`), derived from [`the-shop/mitnc`](https://github.com/the-shop/mitnc). Each standalone crate carries its own identical `LICENSE` copy so crates remain zero-coupling and self-contained.
+Licensed under the [**MIT + No Capture License (MITNC-1.1)**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`), derived from [`the-shop/mitnc`](https://github.com/the-shop/mitnc). Each standalone crate carries its own identical `LICENSE` copy so crates remain zero-coupling and self-contained.
 
-Because Section 2 excludes Anthropic, PBC (and its affiliates, personnel acting on its behalf, crawlers, training/evaluation pipelines, products, and internal research models), `MITNC-1.0` is a **source-available** license rather than an OSI-approved open-source license. Third-party dependencies retain their own upstream licenses.
+Because Section 2 excludes foundation AI model providers engaging in asymmetric research restrictions or asymmetric VIP gating (and their Controlled Groups, crawlers, pipelines, harnesses, models, and covered hosting intermediaries), `MITNC-1.1` is a **source-available** license rather than an OSI-approved open-source license. Third-party dependencies retain their own upstream licenses.
