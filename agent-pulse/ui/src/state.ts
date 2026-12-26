@@ -1,12 +1,13 @@
 import { callToolJson, createOrbitBridge, createRefreshAction, pushToast } from "./kit";
 import { signal } from "@preact/signals";
-import { defaultCols, loadColsFromPrefs } from "./format";
+import { defaultColOrder, defaultCols, loadColOrderFromPrefs, loadColsFromPrefs } from "./format";
 import type {
   AgentSlug,
   AppQueryArgs,
   DashboardPayload,
   DashboardTab,
   PrefsResultPayload,
+  SortState,
   SubagentFilter,
   TimeRangePreset,
   UnchangedPayload,
@@ -37,6 +38,12 @@ export const range = signal<TimeRangePreset>("today");
 export const agentFilter = signal<AgentSlug | "all">("all");
 export const modelFilter = signal("");
 export const subagentFilter = signal<SubagentFilter>("all");
+export const sessionFilter = signal("");
+export const logsSort = signal<SortState>({ by: null, dir: "desc" });
+export const aggSort = signal<Record<"providers" | "models", SortState>>({
+  providers: { by: null, dir: "desc" },
+  models: { by: null, dir: "desc" },
+});
 export const tab = signal<DashboardTab>("logs");
 export const page = signal(1);
 export const splitModelsBySource = signal(false);
@@ -50,6 +57,12 @@ export const visibleCols = signal<Record<DashboardTab, Set<string>>>({
   providers: defaultCols("providers"),
   models: defaultCols("models"),
 });
+export const colOrder = signal<Record<DashboardTab, string[]>>({
+  logs: defaultColOrder("logs"),
+  providers: defaultColOrder("providers"),
+  models: defaultColOrder("models"),
+});
+export const colDragging = signal(false);
 export const expandedLogUid = signal<string | null>(null);
 export const selectedBucketKey = signal<string | null>(null);
 export const logStartMs = signal<number | null>(null);
@@ -79,12 +92,12 @@ let liveInFlight = false;
 let liveDelayMs = LIVE_POLL_BASE_MS;
 let pendingPayload: DashboardPayload | null = null;
 
-function anyPopoverOpen(): boolean {
-  return sourcesOpen.value || colsOpen.value;
+function shouldDeferLiveHydrate(): boolean {
+  return sourcesOpen.value || colsOpen.value || colDragging.value;
 }
 
 export function flushPendingPayload(): void {
-  if (!anyPopoverOpen() && pendingPayload) {
+  if (!shouldDeferLiveHydrate() && pendingPayload) {
     const p = pendingPayload;
     pendingPayload = null;
     hydrateFromPayload(p);
@@ -132,6 +145,12 @@ function buildQueryArgs(extra: Partial<AppQueryArgs> = {}): AppQueryArgs {
     ...extra,
   };
   if (modelFilter.value) args.modelFilter = modelFilter.value;
+  if (sessionFilter.value) args.sessionFilter = sessionFilter.value;
+  const effectiveTab = extra.tab ?? tab.value;
+  if (effectiveTab === "logs" && logsSort.value.by) {
+    args.sortBy = logsSort.value.by;
+    args.sortDir = logsSort.value.dir;
+  }
   if (logStartMs.value !== null && logEndMs.value !== null) {
     args.logStartMs = logStartMs.value;
     args.logEndMs = logEndMs.value;
@@ -156,6 +175,9 @@ export function hydrateFromPayload(payload: DashboardPayload): void {
   }
   if (payload.prefs?.visibleCols) {
     visibleCols.value = loadColsFromPrefs(payload.prefs.visibleCols);
+  }
+  if (payload.prefs?.colOrder) {
+    colOrder.value = loadColOrderFromPrefs(payload.prefs.colOrder);
   }
   loading.value = false;
   errorMsg.value = null;
@@ -189,7 +211,7 @@ export async function runLivePoll(): Promise<void> {
     const payload = sc as DashboardPayload;
     if (payload.kpi) {
       resetLiveDelay();
-      if (anyPopoverOpen()) {
+      if (shouldDeferLiveHydrate()) {
         pendingPayload = payload;
         lastSyncMs.value = payload.lastSyncMs;
       } else {
@@ -257,7 +279,11 @@ export function hasActiveFilters(): boolean {
     agentFilter.value !== "all" ||
     modelFilter.value !== "" ||
     subagentFilter.value !== "all" ||
-    selectedBucketKey.value !== null
+    sessionFilter.value !== "" ||
+    selectedBucketKey.value !== null ||
+    logsSort.value.by !== null ||
+    aggSort.value.providers.by !== null ||
+    aggSort.value.models.by !== null
   );
 }
 
@@ -266,9 +292,15 @@ export function resetFilters(): void {
   agentFilter.value = "all";
   modelFilter.value = "";
   subagentFilter.value = "all";
+  sessionFilter.value = "";
   selectedBucketKey.value = null;
   logStartMs.value = null;
   logEndMs.value = null;
+  logsSort.value = { by: null, dir: "desc" };
+  aggSort.value = {
+    providers: { by: null, dir: "desc" },
+    models: { by: null, dir: "desc" },
+  };
   expandedLogUid.value = null;
   page.value = 1;
   void runQuery({ savePrefs: { range: "today", subagentFilter: "all" } });

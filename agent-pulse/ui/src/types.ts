@@ -48,6 +48,7 @@ export interface LogRow {
   agentId: AgentId;
   agentSlug: AgentSlug;
   agentLabel: string;
+  sessionId: string;
   providerTag: string;
   rawModel: string;
   canonicalModel: string;
@@ -95,6 +96,18 @@ export interface AggregateRow {
   estimatedSharePct: number;
 }
 
+export interface AvailableModel {
+  name: string;
+  reqCount: number;
+}
+
+export type SortDir = "asc" | "desc";
+
+export interface SortState {
+  by: string | null;
+  dir: SortDir;
+}
+
 export interface DashboardPayload {
   generatedMs: number;
   range: TimeRangePreset;
@@ -107,6 +120,7 @@ export interface DashboardPayload {
   series: SeriesBucket[];
   availableAgents: Array<{ agentId: AgentId; slug: AgentSlug; label: string; reqCount: number }>;
   availableModels: string[];
+  availableModelCounts?: AvailableModel[];
   tab: DashboardTab;
   page: number;
   pageSize: number;
@@ -144,6 +158,9 @@ export interface AppQueryArgs {
   agentFilter?: AgentSlug | "all";
   modelFilter?: string;
   subagentFilter?: SubagentFilter;
+  sessionFilter?: string;
+  sortBy?: string;
+  sortDir?: SortDir;
   tab?: DashboardTab;
   page?: number;
   pageSize?: number;

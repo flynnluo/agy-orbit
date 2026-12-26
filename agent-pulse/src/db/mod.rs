@@ -86,7 +86,6 @@ pub struct PulseDatabase {
     kinetic_cache: HashMap<(i64, i64), KineticState>,
     query_cache: QueryCache,
     counts_cache: Option<(i64, HashMap<i64, usize>)>,
-    models_cache: Option<(i64, Vec<String>)>,
 }
 
 impl PulseDatabase {
@@ -151,14 +150,12 @@ impl PulseDatabase {
             kinetic_cache: HashMap::new(),
             query_cache: QueryCache::new(),
             counts_cache: None,
-            models_cache: None,
         })
     }
 
     pub(crate) fn invalidate_read_caches(&mut self) {
         self.query_cache.clear();
         self.counts_cache = None;
-        self.models_cache = None;
     }
 
     pub fn list_cursors(&self) -> HashMap<(i64, String), SyncCursor> {
@@ -294,25 +291,6 @@ impl PulseDatabase {
         }
         self.counts_cache = Some((rev, map.clone()));
         map
-    }
-
-    pub(crate) fn get_distinct_models(&mut self, rev: i64) -> Vec<String> {
-        if let Some((cached_rev, ref list)) = self.models_cache {
-            if cached_rev == rev {
-                return list.clone();
-            }
-        }
-        let list = self
-            .conn
-            .prepare(
-                "SELECT DISTINCT m.canonical_name FROM dim_models m \
-                 WHERE EXISTS (SELECT 1 FROM usage_events e WHERE e.model_id = m.model_id) \
-                 ORDER BY m.canonical_name",
-            )
-            .and_then(|mut st| st.query_map(&[], |r| r.column_string(0)))
-            .unwrap_or_default();
-        self.models_cache = Some((rev, list.clone()));
-        list
     }
 
     pub(crate) fn get_or_create_model(&mut self, raw_name: &str) -> Result<(i64, ResolvedModelPrice), SqliteError> {

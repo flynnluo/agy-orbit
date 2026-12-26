@@ -1,6 +1,6 @@
 # agy-orbit
 
-[![Release: v0.1.0](https://img.shields.io/badge/release-v0.1.0-0f172a.svg)](https://github.com/flynnluo/agy-orbit/tags)
+[![Release: v0.2.0](https://img.shields.io/badge/release-v0.2.0-0f172a.svg)](https://github.com/flynnluo/agy-orbit/tags)
 [![License: MITNC-1.1](https://img.shields.io/badge/license-MITNC--1.1-dc2626.svg)](LICENSE)
 
 Three **zero-coupling** standalone plugins for Antigravity, paired with a self-contained Rust manager (`./orbit`) and a shared native UI specification ([`spec/`](spec/README.md)).
@@ -9,11 +9,11 @@ Each plugin owns its own `Cargo.toml`, `Cargo.lock`, manifest, test suite, runti
 
 ## Plugins
 
-| Plugin | Kind | Footprint | Summary | Runtime Data |
-| --- | --- | --- | --- | --- |
-| [`agy-nudge/`](agy-nudge/) | `PreInvocation` Hook + CLI | `458K` bin | Low-latency anti-silence progress nudges, active-time tracking, and CLI diagnostics | `~/.gemini/antigravity/plugin_data/agy-nudge` |
-| [`agent-pulse/`](agent-pulse/) | MCP App + CLI | `833K` bin · `98K` UI | Local token, cost, cache-hit, and TTFT/TPS telemetry across `agy`, `pi`, `codex`, and `opencode` | `~/.gemini/antigravity/plugin_data/agent-pulse` |
-| [`colab-slide/`](colab-slide/) | MCP App + Python Shim | `1.1M` bin · `171K` UI | Google Colab workspace with `.ipynb` sync, GPU/TPU queueing, dual-mode keep-alive, and batch jobs | `~/.config/colab-slide` |
+| Plugin | Version | Kind | Footprint | Summary | Runtime Data |
+| --- | --- | --- | --- | --- | --- |
+| [`agy-nudge/`](agy-nudge/) | `v0.1.0` | `PreInvocation` Hook + CLI | `458K` bin | Low-latency anti-silence progress nudges, active-time tracking, and CLI diagnostics | `~/.gemini/antigravity/plugin_data/agy-nudge` |
+| [`agent-pulse/`](agent-pulse/) | `v0.2.0` | MCP App + CLI | `849K` bin · `118K` UI | Local token, cost, cache-hit, and TTFT/TPS telemetry across `agy`, `pi`, `codex`, and `opencode` | `~/.gemini/antigravity/plugin_data/agent-pulse` |
+| [`colab-slide/`](colab-slide/) | `v0.1.0` | MCP App + Python Shim | `1.1M` bin · `171K` UI | Google Colab workspace with `.ipynb` sync, GPU/TPU queueing, dual-mode keep-alive, and batch jobs | `~/.config/colab-slide` |
 
 ### `agy-nudge`
 - Tracks per-call active execution time while filtering non-UI subagent sessions (`no_ui_session`) and interactive waits (`ask_question`, `ask_custom_permission`).
@@ -25,6 +25,7 @@ Each plugin owns its own `Cargo.toml`, `Cargo.lock`, manifest, test suite, runti
 ### `agent-pulse`
 - Read-only local telemetry engine backed by system `libsqlite3` (single-transaction WAL sync, incremental cursor resume, Huber-RLS kinetics, and embedded `schema/pricing.json`).
 - Exposes `open_dashboard` (model-visible) and `ui_query` (app-only), plus CLI subcommands `sync`, `statusline`, and `maintain` (`--data-dir` supported).
+- Dashboard UI (`v0.2.0`): unified filter and chart-header dual capsules (`Tokens/Cost` + `All/Main/Sub`), 3-state column sorting (`Logs` SQL + aggregate client sort), popover live drag-reordering (`Columns & order`), single-session slicing (`sessionFilter`), top-right `sub` micro-badges, and hairline inline detail cards.
 
 ### `colab-slide`
 - Single-writer Rust engine (`0o700`/`0o600` local store) with SHA-256 conflict-checked `.ipynb` v4 sync, configurable SSH telemetry polling, dual-mode keep-alive, and queue/job schedulers over a stateless Python `colab_cli` shim (`worker/`).

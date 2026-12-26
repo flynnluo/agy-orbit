@@ -119,7 +119,20 @@ export function AgentIcon({ slug, size = 14 }: { slug: AgentSlug; size?: number 
   );
 }
 
-export type UiIconKind = "refresh" | "download" | "check" | "sliders" | "cols" | "chevron" | "close";
+export type UiIconKind =
+  | "refresh"
+  | "download"
+  | "check"
+  | "sliders"
+  | "cols"
+  | "chevron"
+  | "close"
+  | "grip"
+  | "lock"
+  | "copy"
+  | "filter"
+  | "sortAsc"
+  | "sortDesc";
 
 export function UiIcon({
   kind,
@@ -168,6 +181,31 @@ export function UiIcon({
       )}
       {kind === "chevron" && <polyline points="9 6 15 12 9 18" />}
       {kind === "close" && <path d="M18 6L6 18M6 6l12 12" />}
+      {kind === "grip" && (
+        <g fill="currentColor" stroke="none">
+          <circle cx="9" cy="6" r="1.5" />
+          <circle cx="15" cy="6" r="1.5" />
+          <circle cx="9" cy="12" r="1.5" />
+          <circle cx="15" cy="12" r="1.5" />
+          <circle cx="9" cy="18" r="1.5" />
+          <circle cx="15" cy="18" r="1.5" />
+        </g>
+      )}
+      {kind === "lock" && (
+        <>
+          <rect x="5" y="11" width="14" height="10" rx="2" />
+          <path d="M8 11V7a4 4 0 0 1 8 0v4" />
+        </>
+      )}
+      {kind === "copy" && (
+        <>
+          <rect x="9" y="9" width="11" height="11" rx="2" />
+          <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1" />
+        </>
+      )}
+      {kind === "filter" && <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />}
+      {kind === "sortAsc" && <path d="M12 19V5M6 11l6-6 6 6" />}
+      {kind === "sortDesc" && <path d="M12 5v14M6 13l6 6 6-6" />}
     </svg>
   );
 }

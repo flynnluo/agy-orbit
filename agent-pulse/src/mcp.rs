@@ -32,6 +32,7 @@ const OPEN_DASHBOARD_KEYS: &[&str] = &[
     "agentFilter",
     "modelFilter",
     "subagentFilter",
+    "sessionFilter",
     "triggerSync",
 ];
 
@@ -46,6 +47,9 @@ const UI_QUERY_KEYS: &[&str] = &[
     "agentFilter",
     "modelFilter",
     "subagentFilter",
+    "sessionFilter",
+    "sortBy",
+    "sortDir",
     "tab",
     "page",
     "pageSize",
@@ -67,6 +71,9 @@ const UPDATE_PRICING_KEYS: &[&str] = &[
     "agentFilter",
     "modelFilter",
     "subagentFilter",
+    "sessionFilter",
+    "sortBy",
+    "sortDir",
     "tab",
     "page",
     "pageSize",
@@ -75,6 +82,23 @@ const UPDATE_PRICING_KEYS: &[&str] = &[
 const VALID_AGENTS: &[&str] = &["all", "agy", "pi", "codex", "opencode"];
 const VALID_SUBS: &[&str] = &["all", "main", "subagent"];
 const VALID_TABS: &[&str] = &["logs", "providers", "models"];
+const VALID_LOG_SORTS: &[&str] = &[
+    "time",
+    "app",
+    "provider",
+    "model",
+    "hitRate",
+    "speed",
+    "ttft",
+    "cacheHit",
+    "cost",
+    "freshIn",
+    "output",
+    "thinking",
+    "cacheWrite",
+    "totalTime",
+];
+const VALID_SORT_DIRS: &[&str] = &["asc", "desc"];
 
 pub struct PulseRuntime {
     pub db: Mutex<PulseDatabase>,
@@ -120,6 +144,26 @@ fn parse_query_params(args: &Map<String, Value>) -> Result<QueryParams, RpcError
             .filter(|s| VALID_SUBS.contains(s))
             .ok_or_else(|| RpcError::invalid_params("Invalid subagentFilter"))?;
         q.subagent_filter = Some(s.to_owned());
+    }
+    if let Some(v) = args.get("sessionFilter") {
+        let s = v
+            .as_str()
+            .ok_or_else(|| RpcError::invalid_params("sessionFilter must be a string"))?;
+        q.session_filter = Some(s.to_owned());
+    }
+    if let Some(v) = args.get("sortBy") {
+        let s = v
+            .as_str()
+            .filter(|s| VALID_LOG_SORTS.contains(s))
+            .ok_or_else(|| RpcError::invalid_params("Invalid sortBy"))?;
+        q.sort_by = Some(s.to_owned());
+    }
+    if let Some(v) = args.get("sortDir") {
+        let s = v
+            .as_str()
+            .filter(|s| VALID_SORT_DIRS.contains(s))
+            .ok_or_else(|| RpcError::invalid_params("Invalid sortDir"))?;
+        q.sort_dir = Some(s.to_owned());
     }
     if let Some(v) = args.get("tab") {
         let s = v
@@ -167,6 +211,7 @@ fn tools_list() -> Value {
                         "agentFilter": { "type": "string", "enum": ["all", "agy", "pi", "codex", "opencode"] },
                         "modelFilter": { "type": "string" },
                         "subagentFilter": { "type": "string", "enum": ["all", "main", "subagent"] },
+                        "sessionFilter": { "type": "string" },
                         "triggerSync": { "type": "boolean" }
                     },
                     "additionalProperties": false
@@ -197,6 +242,15 @@ fn tools_list() -> Value {
                         "agentFilter": { "type": "string", "enum": ["all", "agy", "pi", "codex", "opencode"] },
                         "modelFilter": { "type": "string" },
                         "subagentFilter": { "type": "string", "enum": ["all", "main", "subagent"] },
+                        "sessionFilter": { "type": "string" },
+                        "sortBy": {
+                            "type": "string",
+                            "enum": [
+                                "time", "app", "provider", "model", "hitRate", "speed", "ttft",
+                                "cacheHit", "cost", "freshIn", "output", "thinking", "cacheWrite", "totalTime"
+                            ]
+                        },
+                        "sortDir": { "type": "string", "enum": ["asc", "desc"] },
                         "tab": { "type": "string", "enum": ["logs", "providers", "models"] },
                         "page": { "type": "number" },
                         "pageSize": { "type": "number" },

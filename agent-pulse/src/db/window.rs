@@ -111,6 +111,10 @@ pub(crate) fn build_where(start_ms: i64, end_ms: i64, params: &QueryParams) -> (
         parts.push("m.canonical_name = ?");
         args.push(SqlVal::Text(model.to_owned()));
     }
+    if let Some(sid) = params.session_filter.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
+        parts.push("e.session_id = ?");
+        args.push(SqlVal::Text(sid.to_owned()));
+    }
     (parts.join(" AND "), args)
 }
 
@@ -137,5 +141,14 @@ mod tests {
         assert!(clause.contains("agent_id = ?"));
         assert!(clause.contains("is_subagent = 1"));
         assert_eq!(vals.len(), 3);
+
+        let q_sess = QueryParams {
+            session_filter: Some("  sess-42  ".to_owned()),
+            ..q
+        };
+        let (sess_clause, sess_vals) = build_where(win.start_ms, win.end_ms, &q_sess);
+        assert!(sess_clause.contains("e.session_id = ?"));
+        assert_eq!(sess_vals.len(), 4);
+        assert!(matches!(sess_vals.last(), Some(SqlVal::Text(s)) if s == "sess-42"));
     }
 }

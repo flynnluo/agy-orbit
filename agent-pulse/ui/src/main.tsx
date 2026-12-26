@@ -16,8 +16,10 @@ import { SharedSvgDefs } from "./icons";
 import {
   bridge,
   closeAllPopovers,
+  colsOpen,
   data,
   errorMsg,
+  expandedLogUid,
   hostReady,
   hydrateFromPayload,
   liveSync,
@@ -26,6 +28,7 @@ import {
   runLivePoll,
   scheduleLivePoll,
   showSkeleton,
+  sourcesOpen,
   stopLivePoll,
   triggerManualSync,
 } from "./state";
@@ -46,7 +49,10 @@ function AgentPulseApp() {
         void triggerManualSync();
         return;
       }
-      if (e.key === "Escape") closeAllPopovers(true);
+      if (e.key === "Escape") {
+        if (sourcesOpen.value || colsOpen.value) closeAllPopovers(true);
+        else if (expandedLogUid.value !== null) expandedLogUid.value = null;
+      }
     };
     document.addEventListener("visibilitychange", onVisibility);
     document.addEventListener("keydown", onKeyDown);

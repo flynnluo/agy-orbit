@@ -192,6 +192,15 @@ fn cli_sync_statusline_maintain_and_mcp_round_trip() {
     assert_eq!(open_sc["kpi"]["cacheHit"], 2200); // 2000 (pi) + 200 (codex)
     assert_eq!(open_sc["kpi"]["outThought"], 180); // 80 (pi) + 100 (codex)
     assert_eq!(open_sc["kpi"]["outVisible"], 520); // 320 (pi) + 200 (codex)
+    let open_logs = open_sc["logs"].as_array().unwrap();
+    let sess_ids: Vec<&str> = open_logs
+        .iter()
+        .map(|r| r["sessionId"].as_str().unwrap())
+        .collect();
+    assert!(sess_ids.contains(&"pi-sess-1") && sess_ids.contains(&"codex-s1"));
+    let model_counts = open_sc["availableModelCounts"].as_array().unwrap();
+    assert_eq!(model_counts.len(), 2);
+    assert!(model_counts.iter().all(|m| m["reqCount"].as_u64() == Some(1)));
 
     assert_eq!(by_id(&resps, 6)["result"]["structuredContent"]["prefs"]["chartMetric"], "cost");
     assert_eq!(by_id(&resps, 8)["error"]["code"], -32602);
@@ -238,6 +247,28 @@ fn cli_sync_statusline_maintain_and_mcp_round_trip() {
     );
     assert_eq!(by_id(&resps3, 9)["result"]["structuredContent"]["kpi"]["totalRequests"], 2);
     assert_eq!(by_id(&resps3, 10)["result"]["structuredContent"]["kpi"]["totalRequests"], 3);
+
+    // 5b. sessionFilter, SQL sortBy/sortDir, and invalid sortBy rejection
+    let resps4 = send_mcp_requests(
+        &data,
+        &home,
+        &[
+            json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all","sessionFilter":"pi-sess-1","sortBy":"cost","sortDir":"asc"}}}),
+            json!({"jsonrpc":"2.0","id":13,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all","sessionFilter":"pi-sess-1","sortBy":"cost","sortDir":"desc"}}}),
+            json!({"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"ui_query","arguments":{"action":"query","range":"all","sortBy":"bogus"}}}),
+        ],
+    );
+    let sess_asc = &by_id(&resps4, 12)["result"]["structuredContent"];
+    assert_eq!(sess_asc["kpi"]["totalRequests"], 2);
+    let asc_logs = sess_asc["logs"].as_array().unwrap();
+    assert_eq!(asc_logs.len(), 2);
+    assert!(asc_logs.iter().all(|r| r["sessionId"] == "pi-sess-1"));
+    assert!(asc_logs[0]["costMicroUsd"].as_i64().unwrap() < asc_logs[1]["costMicroUsd"].as_i64().unwrap());
+
+    let sess_desc = &by_id(&resps4, 13)["result"]["structuredContent"];
+    let desc_logs = sess_desc["logs"].as_array().unwrap();
+    assert!(desc_logs[0]["costMicroUsd"].as_i64().unwrap() > desc_logs[1]["costMicroUsd"].as_i64().unwrap());
+    assert_eq!(by_id(&resps4, 14)["error"]["code"], -32602);
 
     // 6. Codex incremental append preserves session_id/model/provider and deduplicates last total_token_usage
     let mut codex_append = fs::OpenOptions::new().append(true).open(&codex_file).unwrap();

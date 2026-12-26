@@ -14,9 +14,16 @@ import {
   persistPrefs,
   runQuery,
   selectedBucketKey,
+  subagentFilter,
   tab,
 } from "../state";
-import type { DashboardPayload } from "../types";
+import type { DashboardPayload, SubagentFilter } from "../types";
+
+const SUB_OPTIONS: ReadonlyArray<{ value: SubagentFilter; label: string }> = [
+  { value: "all", label: "All" },
+  { value: "main", label: "Main" },
+  { value: "subagent", label: "Sub" },
+];
 
 function niceCeil(val: number, isCost = false): number {
   if (val <= 0) return isCost ? 1 : 1000;
@@ -159,7 +166,6 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
     void runQuery();
   };
 
-  const pinnedBucket = series.find((b) => b.bucketKey === selectedBucketKey.value);
   const hoverBucket = hoverIdx >= 0 ? series[hoverIdx] : undefined;
   const hoverPct = hoverIdx >= 0 ? (count <= 1 ? 50 : (hoverIdx / (count - 1)) * 100) : 50;
   const padTip = compactLayout.value ? 18 : 11;
@@ -167,6 +173,18 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
   const hoverTokTotal = hoverBucket
     ? hoverBucket.freshIn + hoverBucket.cacheHit + hoverBucket.cacheWrite + hoverBucket.outTotal
     : 0;
+  const hoverIn = hoverBucket
+    ? hoverBucket.freshIn + hoverBucket.cacheHit + hoverBucket.cacheWrite
+    : 0;
+  const hoverHr = hoverIn > 0 && hoverBucket ? Math.round((hoverBucket.cacheHit / hoverIn) * 100) : null;
+  const pricedReqs = Math.max(0, kpi.totalRequests - kpi.unpricedRequests);
+  const avgMicro = pricedReqs > 0 ? Math.round(kpi.totalCostMicroUsd / pricedReqs) : 0;
+  const costSub =
+    kpi.unpricedRequests > 0
+      ? `${kpi.unpricedRequests} unpriced · ${pricedReqs > 0 ? `Avg ${fmtUsd(avgMicro)}/req` : "No priced reqs"}`
+      : kpi.totalRequests > 0
+        ? `Avg ${fmtUsd(avgMicro)}/req`
+        : "No requests";
 
   const tickIdxs = useMemo(() => {
     const idxs: number[] = [];
@@ -202,23 +220,22 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
         <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Total Cost</div>
           <div class="ap-kpi-val">{fmtUsd(kpi.totalCostMicroUsd)}</div>
-          <div class="ap-kpi-sub">
-            {kpi.unpricedRequests > 0
-              ? `${kpi.unpricedRequests} unpriced · Cache ${fmtTok(kpi.cacheHit)}`
-              : `Cache hits ${fmtTok(kpi.cacheHit)}${kpi.cacheWrite > 0 ? ` · writes ${fmtTok(kpi.cacheWrite)}` : ""}`}
-          </div>
+          <div class="ap-kpi-sub">{costSub}</div>
         </div>
         <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Total Requests</div>
           <div class="ap-kpi-val">{kpi.totalRequests.toLocaleString()}</div>
           <div class="ap-kpi-sub">
-            Med {fmtSpeed(kpi.medianTpsX10, kpiEst)} · {fmtTtft(kpi.medianTtftMs, kpiEst)}
+            Med {fmtSpeed(kpi.medianTpsX10, kpiEst)} · TTFT {fmtTtft(kpi.medianTtftMs, kpiEst)}
           </div>
         </div>
         <div class="ap-kpi-cell">
           <div class="ap-kpi-label">Tokens Processed</div>
           <div class="ap-kpi-val">{fmtTok(kpi.tokensProcessed)}</div>
-          <div class="ap-kpi-sub">
+          <div
+            class="ap-kpi-sub"
+            title={`Fresh ${kpi.freshIn.toLocaleString()} · Hit ${kpi.cacheHit.toLocaleString()}${kpi.cacheWrite > 0 ? ` · Write ${kpi.cacheWrite.toLocaleString()}` : ""} · Vis ${kpi.outVisible.toLocaleString()} · Think ${kpi.outThought.toLocaleString()}`}
+          >
             In {fmtTok(totalIn)} · Out {fmtTok(kpi.outTotal)}
           </div>
         </div>
@@ -226,7 +243,8 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
           <div class="ap-kpi-label">Cache Hit Rate</div>
           <div class="ap-kpi-val">{kpi.cacheHitRatePct.toFixed(1)}%</div>
           <div class="ap-kpi-sub">
-            Fresh {fmtTok(kpi.freshIn)} · Out {fmtTok(kpi.outTotal)}
+            Hit {fmtTok(kpi.cacheHit)} · Fresh {fmtTok(kpi.freshIn)}
+            {kpi.cacheWrite > 0 ? ` · Wr ${fmtTok(kpi.cacheWrite)}` : ""}
           </div>
         </div>
       </div>
@@ -251,41 +269,34 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
                 {isCost ? "Cost" : "Tokens"} · {payload.bucketMode}
               </span>
             </button>
-            {pinnedBucket && (
-              <button
-                type="button"
-                class="ap-chip-clear ap-chart-pill"
-                title="Clear time bucket filter"
-                onClick={() => {
-                  selectedBucketKey.value = null;
-                  logStartMs.value = null;
-                  logEndMs.value = null;
-                  expandedLogUid.value = null;
-                  page.value = 1;
-                  void runQuery();
-                }}
-              >
-                <span>
-                  {pinnedBucket.label} · {pinnedBucket.reqCount} reqs · {fmtUsd(pinnedBucket.costMicroUsd)}
-                </span>
-                <UiIcon kind="close" size={10} />
-              </button>
-            )}
           </div>
-          {!isCollapsed && (
-            <SegmentedTabs
-              ariaLabel="Chart metric"
-              value={chartMetric.value}
-              onChange={(val) => {
-                chartMetric.value = val;
-                persistPrefs({ chartMetric: val });
+          <div class="ap-chart-controls">
+            {!isCollapsed && (
+              <SegmentedTabs
+                ariaLabel="Chart metric"
+                value={chartMetric.value}
+                onChange={(val) => {
+                  chartMetric.value = val;
+                  persistPrefs({ chartMetric: val });
+                }}
+                options={[
+                  { value: "tokens", label: "Tokens" },
+                  { value: "cost", label: "Cost" },
+                ]}
+              />
+            )}
+            <SegmentedTabs<SubagentFilter>
+              ariaLabel="Subagent filter"
+              value={subagentFilter.value}
+              onChange={(next) => {
+                subagentFilter.value = next;
+                expandedLogUid.value = null;
+                page.value = 1;
+                void runQuery({ savePrefs: { subagentFilter: next } });
               }}
-              options={[
-                { value: "tokens", label: "Tokens" },
-                { value: "cost", label: "Cost" },
-              ]}
+              options={SUB_OPTIONS}
             />
-          )}
+          </div>
         </div>
 
         {!isCollapsed && (
@@ -324,6 +335,7 @@ export function OverviewCard({ payload }: { payload: DashboardPayload }) {
                   </div>
                   <div class="ap-float-sub">
                     {hoverBucket.reqCount} reqs · {isCost ? fmtTok(hoverTokTotal) : fmtUsd(hoverBucket.costMicroUsd)}
+                    {hoverHr !== null ? ` · HR ${hoverHr}%` : ""}
                   </div>
                 </div>
               )}

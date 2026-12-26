@@ -175,6 +175,9 @@ pub struct QueryParams {
     pub agent_filter: Option<String>,
     pub model_filter: Option<String>,
     pub subagent_filter: Option<String>,
+    pub session_filter: Option<String>,
+    pub sort_by: Option<String>,
+    pub sort_dir: Option<String>,
     pub tab: Option<String>,
     pub page: Option<i64>,
     pub page_size: Option<i64>,
@@ -220,6 +223,7 @@ pub struct LogRow {
     pub agent_id: i64,
     pub agent_slug: String,
     pub agent_label: String,
+    pub session_id: String,
     pub provider_tag: String,
     pub raw_model: String,
     pub canonical_model: String,
@@ -283,6 +287,13 @@ pub struct AvailableAgent {
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
+pub struct AvailableModel {
+    pub name: String,
+    pub req_count: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct PricingUpdateStatus {
     pub ok: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -307,6 +318,7 @@ pub struct DashboardPayload {
     pub series: Vec<SeriesBucket>,
     pub available_agents: Vec<AvailableAgent>,
     pub available_models: Vec<String>,
+    pub available_model_counts: Vec<AvailableModel>,
     pub tab: String,
     pub page: i64,
     pub page_size: i64,

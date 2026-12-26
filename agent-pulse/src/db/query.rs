@@ -3,10 +3,36 @@
 use super::*;
 use crate::kinetics::median;
 use crate::types::{
-    agent_label, agent_slug, AvailableAgent, DashboardPayload, KpiSummary, LogRow,
+    agent_label, agent_slug, AvailableAgent, AvailableModel, DashboardPayload, KpiSummary, LogRow,
     QueryParams, SeriesBucket, SourceProbeStatus, StatuslineAgent, StatuslineData,
     TimeRangePreset,
 };
+
+fn log_order_by(sort_by: Option<&str>, sort_dir: Option<&str>) -> String {
+    let dir = if sort_dir == Some("asc") { "ASC" } else { "DESC" };
+    match sort_by {
+        None | Some("") | Some("time") => format!("e.ts_ms {dir}"),
+        Some("app") => format!("e.agent_id {dir}, e.ts_ms DESC"),
+        Some("provider") => format!("e.provider_tag {dir}, e.ts_ms DESC"),
+        Some("model") => format!("m.canonical_name {dir}, e.ts_ms DESC"),
+        Some("hitRate") => format!(
+            "(e.fresh_in + e.cache_hit + e.cache_write) = 0 ASC, \
+             (CASE WHEN (e.fresh_in + e.cache_hit + e.cache_write) > 0 \
+              THEN CAST(e.cache_hit AS REAL) / (e.fresh_in + e.cache_hit + e.cache_write) \
+              ELSE 0.0 END) {dir}, e.ts_ms DESC"
+        ),
+        Some("speed") => format!("e.tps_x10 IS NULL ASC, e.tps_x10 {dir}, e.ts_ms DESC"),
+        Some("ttft") => format!("e.ttft_ms IS NULL ASC, e.ttft_ms {dir}, e.ts_ms DESC"),
+        Some("cacheHit") => format!("e.cache_hit {dir}, e.ts_ms DESC"),
+        Some("cost") => format!("e.cost_micro_usd {dir}, e.ts_ms DESC"),
+        Some("freshIn") => format!("e.fresh_in {dir}, e.ts_ms DESC"),
+        Some("output") => format!("(e.out_visible + e.out_thought) {dir}, e.ts_ms DESC"),
+        Some("thinking") => format!("e.out_thought {dir}, e.ts_ms DESC"),
+        Some("cacheWrite") => format!("e.cache_write {dir}, e.ts_ms DESC"),
+        Some("totalTime") => format!("e.duration_ms IS NULL ASC, e.duration_ms {dir}, e.ts_ms DESC"),
+        _ => "e.ts_ms DESC".to_owned(),
+    }
+}
 
 impl PulseDatabase {
     pub fn query_today_statusline(&self, tz_offset_min: Option<i32>) -> StatuslineData {
@@ -91,7 +117,7 @@ impl PulseDatabase {
         let page_size = params.page_size.unwrap_or(30).clamp(1, 200);
         let split_models = params.split_models_by_source.unwrap_or(false);
         let cache_key = format!(
-            "{data_rev}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{page}|{page_size}|{:?}|{:?}",
+            "{data_rev}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{}|{page}|{page_size}|{:?}|{:?}",
             win.range.as_str(),
             win.start_ms,
             win.end_ms,
@@ -99,6 +125,9 @@ impl PulseDatabase {
             params.agent_filter.as_deref().unwrap_or("all"),
             params.subagent_filter.as_deref().unwrap_or("all"),
             params.model_filter.as_deref().unwrap_or("").trim(),
+            params.session_filter.as_deref().unwrap_or("").trim(),
+            params.sort_by.as_deref().unwrap_or(""),
+            params.sort_dir.as_deref().unwrap_or(""),
             split_models,
             tab,
             params.log_start_ms,
@@ -282,7 +311,30 @@ impl PulseDatabase {
             })
             .collect();
         available_agents.sort_by_key(|a| a.agent_id);
-        let available_models = self.get_distinct_models(data_rev);
+        let model_params = QueryParams {
+            model_filter: None,
+            ..params.clone()
+        };
+        let (model_where_sql, model_where_args) =
+            build_where(win.start_ms, win.end_ms, &model_params);
+        let available_model_counts: Vec<AvailableModel> = self
+            .conn
+            .prepare(&format!(
+                "SELECT m.canonical_name, COUNT(*) AS cnt \
+                 FROM usage_events e \
+                 JOIN dim_models m ON m.model_id = e.model_id \
+                 WHERE {model_where_sql} \
+                 GROUP BY m.canonical_name \
+                 ORDER BY cnt DESC, m.canonical_name ASC"
+            ))?
+            .query_map(&model_where_args, |r| AvailableModel {
+                name: r.column_string(0),
+                req_count: r.column_i64(1).max(0) as usize,
+            })?;
+        let available_models: Vec<String> = available_model_counts
+            .iter()
+            .map(|m| m.name.clone())
+            .collect();
 
         let mut total_rows = match tab.as_str() {
             "providers" => providers.len(),
@@ -313,10 +365,11 @@ impl PulseDatabase {
             }
             log_args.push(SqlVal::Int(page_size));
             log_args.push(SqlVal::Int((page - 1) * page_size));
+            let order_by = log_order_by(params.sort_by.as_deref(), params.sort_dir.as_deref());
             logs = self
                 .conn
                 .prepare(&format!(
-                    "SELECT e.event_uid, e.ts_ms, e.agent_id, e.provider_tag,
+                    "SELECT e.event_uid, e.ts_ms, e.agent_id, e.session_id, e.provider_tag,
                             m.raw_name, m.canonical_name, m.is_priced,
                             e.is_subagent, e.subagent_type,
                             e.fresh_in, e.cache_hit, e.cache_write, e.out_visible, e.out_thought,
@@ -324,13 +377,13 @@ impl PulseDatabase {
                      FROM usage_events e
                      JOIN dim_models m ON m.model_id = e.model_id
                      WHERE {log_sql}
-                     ORDER BY e.ts_ms DESC
+                     ORDER BY {order_by}
                      LIMIT ? OFFSET ?"
                 ))?
                 .query_map(&log_args, |r| {
                     let aid = r.column_i64(2);
-                    let exp = r.column_opt_i64(15);
-                    let is_priced = exp.is_some() || r.column_i64(6) == 1;
+                    let exp = r.column_opt_i64(16);
+                    let is_priced = exp.is_some() || r.column_i64(7) == 1;
                     let cost_source = if exp.is_some() {
                         "explicit"
                     } else if is_priced {
@@ -344,23 +397,24 @@ impl PulseDatabase {
                         agent_id: aid,
                         agent_slug: agent_slug(aid).to_owned(),
                         agent_label: agent_label(aid).to_owned(),
-                        provider_tag: r.column_string(3),
-                        raw_model: r.column_string(4),
-                        canonical_model: r.column_string(5),
+                        session_id: r.column_string(3),
+                        provider_tag: r.column_string(4),
+                        raw_model: r.column_string(5),
+                        canonical_model: r.column_string(6),
                         is_priced,
-                        is_subagent: r.column_i64(7) == 1,
-                        subagent_type: r.column_string(8),
-                        fresh_in: r.column_i64(9),
-                        cache_hit: r.column_i64(10),
-                        cache_write: r.column_i64(11),
-                        out_visible: r.column_i64(12),
-                        out_thought: r.column_i64(13),
-                        cost_micro_usd: r.column_i64(14),
+                        is_subagent: r.column_i64(8) == 1,
+                        subagent_type: r.column_string(9),
+                        fresh_in: r.column_i64(10),
+                        cache_hit: r.column_i64(11),
+                        cache_write: r.column_i64(12),
+                        out_visible: r.column_i64(13),
+                        out_thought: r.column_i64(14),
+                        cost_micro_usd: r.column_i64(15),
                         cost_source: cost_source.to_owned(),
-                        duration_ms: r.column_opt_i64(16),
-                        ttft_ms: r.column_opt_i64(17),
-                        tps_x10: r.column_opt_i64(18),
-                        timing_tier: r.column_i64(19).clamp(1, 3) as u8,
+                        duration_ms: r.column_opt_i64(17),
+                        ttft_ms: r.column_opt_i64(18),
+                        tps_x10: r.column_opt_i64(19),
+                        timing_tier: r.column_i64(20).clamp(1, 3) as u8,
                     }
                 })?;
         }
@@ -377,6 +431,7 @@ impl PulseDatabase {
             series: bucket_map.into_values().collect(),
             available_agents,
             available_models,
+            available_model_counts,
             tab,
             page,
             page_size,

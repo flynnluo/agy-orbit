@@ -52,7 +52,7 @@ export function TopBar({ title, leading, trailing, class: className }: { title: 
 }
 
 const POP_EXIT_MS = 110;
-export function Popover({ open, onOpenChange, trigger, align = "start", class: className, children }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: ComponentChildren; align?: "start" | "end"; class?: string; children: ComponentChildren }) {
+export function Popover({ open, onOpenChange, trigger, align = "start", class: className, anchorClass, children }: { open: boolean; onOpenChange: (open: boolean) => void; trigger: ComponentChildren; align?: "start" | "end"; class?: string; anchorClass?: string; children: ComponentChildren }) {
   const anchorRef = useRef<HTMLDivElement>(null);
   const panelRef = useRef<HTMLDivElement>(null);
   const hostRef = useRef<HTMLDivElement | null>(null);
@@ -180,7 +180,7 @@ export function Popover({ open, onOpenChange, trigger, align = "start", class: c
   }, [open, onOpenChange, align]);
 
   return (
-    <div ref={anchorRef} class="orbit-popover-anchor">
+    <div ref={anchorRef} class={["orbit-popover-anchor", anchorClass ?? ""].filter(Boolean).join(" ")}>
       {trigger}
     </div>
   );
@@ -189,9 +189,10 @@ export function Popover({ open, onOpenChange, trigger, align = "start", class: c
 export interface SelectOption<T extends string = string> {
   value: T;
   label: string;
+  meta?: string;
 }
 
-export function CustomSelect<T extends string = string>({ options, value, onChange, ariaLabel = "Select option", align = "start" }: { options: ReadonlyArray<SelectOption<T>>; value: T; onChange: (v: T) => void; ariaLabel?: string; align?: "start" | "end" }) {
+export function CustomSelect<T extends string = string>({ options, value, onChange, ariaLabel = "Select option", align = "start", class: className }: { options: ReadonlyArray<SelectOption<T>>; value: T; onChange: (v: T) => void; ariaLabel?: string; align?: "start" | "end"; class?: string }) {
   const [open, setOpen] = useState(false);
   const current = options.find((o) => o.value === value);
   return (
@@ -199,6 +200,7 @@ export function CustomSelect<T extends string = string>({ options, value, onChan
       open={open}
       onOpenChange={setOpen}
       align={align}
+      anchorClass={className}
       class="orbit-select-menu"
       trigger={
         <button type="button" class="orbit-select-trigger" aria-label={ariaLabel} aria-haspopup="listbox" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
@@ -214,12 +216,15 @@ export function CustomSelect<T extends string = string>({ options, value, onChan
           const sel = opt.value === value;
           return (
             <button key={opt.value} type="button" role="option" aria-selected={sel} class="orbit-select-option" onClick={() => { onChange(opt.value); setOpen(false); }}>
-              <span>{opt.label}</span>
-              {sel && (
-                <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
-                  <path d="M2.5 6.2L5 8.7L9.5 3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
-                </svg>
-              )}
+              <span class="orbit-select-label">{opt.label}</span>
+              <span class="orbit-select-end">
+                {opt.meta && <span class="orbit-select-meta">{opt.meta}</span>}
+                {sel && (
+                  <svg width="12" height="12" viewBox="0 0 12 12" fill="none" aria-hidden="true">
+                    <path d="M2.5 6.2L5 8.7L9.5 3.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                )}
+              </span>
             </button>
           );
         })}

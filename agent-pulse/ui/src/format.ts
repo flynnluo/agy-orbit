@@ -49,6 +49,45 @@ export const fmtDateShort = (tsMs: number): string => {
   return `${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${fmtTime(tsMs)}`;
 };
 
+export const fmtDateTimeFull = (tsMs: number): string => {
+  const d = new Date(tsMs);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")} ${fmtTime(tsMs)}`;
+};
+
+export const fmtUsdDetail = (micro: number): string => {
+  const usd = micro / 1_000_000;
+  if (usd === 0) return "$0.00";
+  if (usd < 0.0001) return `$${usd.toFixed(6)}`;
+  if (usd < 0.001) return `$${usd.toFixed(5)}`;
+  if (usd < 1) return `$${usd.toFixed(4)}`;
+  return `$${usd.toFixed(2)}`;
+};
+
+export const shortSessionId = (id: string): string => {
+  const t = id.trim();
+  return t.length <= 10 ? t : t.slice(0, 8);
+};
+
+export const formatSourceLabel = (agentLabel: string, providerTag: string): string => {
+  const p = providerTag.trim();
+  const agyMatch = /^Antigravity \(([^)]+)\)$/i.exec(p);
+  if (agyMatch) return `Antigravity · ${agyMatch[1]}`;
+  if (!p || p === "Session logs" || p.toLowerCase() === agentLabel.toLowerCase()) return agentLabel;
+  return `${agentLabel} · ${p}`;
+};
+
+export const formatSubagentPill = (subagentType: string): string => {
+  const t = subagentType.trim();
+  if (t && t.toLowerCase() !== "subagent") return `Subagent · ${t}`;
+  return "Subagent";
+};
+
+export const formatTimingTier = (tier: 1 | 2 | 3): { label: string; title: string } => {
+  if (tier === 1) return { label: "Exact", title: "Tier 1 · Exact native telemetry" };
+  if (tier === 2) return { label: "Projected", title: "Tier 2 · Block-projected timing" };
+  return { label: "Estimated", title: "Tier 3 · Kinetic estimated timing" };
+};
+
 export const fmtSpeed = (tpsX10: number | null, est: boolean): string =>
   tpsX10 === null ? "—" : `${est ? "≈" : ""}${(tpsX10 / 10).toFixed(tpsX10 >= 1000 ? 0 : 1)} tok/s`;
 
@@ -75,12 +114,13 @@ export interface ColDef {
   shortLabel?: string;
   defaultOn: boolean;
   locked?: boolean;
+  pinnedFirst?: boolean;
   num?: boolean;
 }
 
 export const TAB_COLS: Record<DashboardTab, ColDef[]> = {
   logs: [
-    { id: "time", label: "Time", defaultOn: true, locked: true },
+    { id: "time", label: "Time", defaultOn: true, locked: true, pinnedFirst: true },
     { id: "app", label: "App", defaultOn: true },
     { id: "model", label: "Model", defaultOn: true },
     { id: "hitRate", label: "Hit Rate", shortLabel: "HR", defaultOn: true, num: true },
@@ -96,7 +136,7 @@ export const TAB_COLS: Record<DashboardTab, ColDef[]> = {
     { id: "totalTime", label: "Total Time", shortLabel: "Dur", defaultOn: false, num: true },
   ],
   providers: [
-    { id: "app", label: "App / Source", shortLabel: "App", defaultOn: true, locked: true },
+    { id: "app", label: "App / Source", shortLabel: "App", defaultOn: true, locked: true, pinnedFirst: true },
     { id: "reqs", label: "Reqs", defaultOn: true, num: true },
     { id: "tokens", label: "Tokens", defaultOn: true, num: true },
     { id: "freshIn", label: "Fresh Input", shortLabel: "In", defaultOn: false, num: true },
@@ -155,4 +195,71 @@ export function loadColsFromPrefs(raw: unknown): Record<DashboardTab, Set<string
     if (next.size > 0) out[tab] = next;
   }
   return out;
+}
+
+export function defaultColOrder(tab: DashboardTab): string[] {
+  return TAB_COLS[tab].map((c) => c.id);
+}
+
+export function normalizeColOrder(tab: DashboardTab, raw: unknown): string[] {
+  const defs = TAB_COLS[tab];
+  const valid = new Set(defs.map((c) => c.id));
+  const pinnedId = defs.find((c) => c.pinnedFirst)?.id;
+  const seen = new Set<string>();
+  const out: string[] = [];
+  if (pinnedId) {
+    out.push(pinnedId);
+    seen.add(pinnedId);
+  }
+  if (Array.isArray(raw)) {
+    for (const v of raw) {
+      if (typeof v === "string" && valid.has(v) && !seen.has(v)) {
+        out.push(v);
+        seen.add(v);
+      }
+    }
+  }
+  for (const c of defs) {
+    if (!seen.has(c.id)) {
+      out.push(c.id);
+      seen.add(c.id);
+    }
+  }
+  return out;
+}
+
+export function loadColOrderFromPrefs(raw: unknown): Record<DashboardTab, string[]> {
+  const obj = raw && typeof raw === "object" ? (raw as Partial<Record<DashboardTab, unknown>>) : {};
+  return {
+    logs: normalizeColOrder("logs", obj.logs),
+    providers: normalizeColOrder("providers", obj.providers),
+    models: normalizeColOrder("models", obj.models),
+  };
+}
+
+export function serializeColOrder(order: Record<DashboardTab, string[]>): Record<DashboardTab, string[]> {
+  return {
+    logs: [...order.logs],
+    providers: [...order.providers],
+    models: [...order.models],
+  };
+}
+
+export function reorderColIds(
+  tab: DashboardTab,
+  order: string[],
+  fromId: string,
+  toId: string,
+  placeAfter: boolean,
+): string[] {
+  if (fromId === toId) return order;
+  const pinnedId = TAB_COLS[tab].find((c) => c.pinnedFirst)?.id;
+  if (fromId === pinnedId) return order;
+  const next = normalizeColOrder(tab, order).filter((id) => id !== fromId);
+  const targetIdx = next.indexOf(toId);
+  if (targetIdx === -1) return order;
+  let insertIdx = placeAfter ? targetIdx + 1 : targetIdx;
+  if (pinnedId && insertIdx === 0) insertIdx = 1;
+  next.splice(insertIdx, 0, fromId);
+  return next;
 }

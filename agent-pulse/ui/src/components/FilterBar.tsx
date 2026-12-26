@@ -1,5 +1,5 @@
-import { CustomSelect, SegmentedTabs, type TabOption } from "../kit";
-import { RANGE_LABELS } from "../format";
+import { CustomSelect, SegmentedTabs, type SelectOption, type TabOption } from "../kit";
+import { RANGE_LABELS, shortSessionId } from "../format";
 import { AgentIcon, UiIcon } from "../icons";
 import {
   agentFilter,
@@ -13,9 +13,9 @@ import {
   resetFilters,
   runQuery,
   selectedBucketKey,
-  subagentFilter,
+  sessionFilter,
 } from "../state";
-import type { AgentSlug, DashboardPayload, SubagentFilter, TimeRangePreset } from "../types";
+import type { AgentSlug, DashboardPayload, TimeRangePreset } from "../types";
 
 const RANGE_OPTIONS: ReadonlyArray<{ value: TimeRangePreset; label: string }> = [
   { value: "today", label: RANGE_LABELS.today },
@@ -23,12 +23,6 @@ const RANGE_OPTIONS: ReadonlyArray<{ value: TimeRangePreset; label: string }> = 
   { value: "7d", label: RANGE_LABELS["7d"] },
   { value: "30d", label: RANGE_LABELS["30d"] },
   { value: "all", label: RANGE_LABELS.all },
-];
-
-const SUB_OPTIONS: ReadonlyArray<TabOption<SubagentFilter>> = [
-  { value: "all", label: "All" },
-  { value: "main", label: "Main" },
-  { value: "subagent", label: "Sub" },
 ];
 
 export function FilterBar({ payload }: { payload: DashboardPayload }) {
@@ -44,10 +38,21 @@ export function FilterBar({ payload }: { payload: DashboardPayload }) {
     })),
   ];
 
-  const modelOptions = [
+  const activeModels = payload.availableModelCounts
+    ? payload.availableModelCounts
+    : payload.availableModels.map((name) => ({ name, reqCount: undefined as number | undefined }));
+
+  const modelOptions: Array<SelectOption<string>> = [
     { value: "", label: "All Models" },
-    ...payload.availableModels.map((m) => ({ value: m, label: m })),
+    ...activeModels.map((m) => ({
+      value: m.name,
+      label: m.name,
+      meta: m.reqCount !== undefined ? String(m.reqCount) : undefined,
+    })),
   ];
+  if (modelFilter.value && !activeModels.some((m) => m.name === modelFilter.value)) {
+    modelOptions.push({ value: modelFilter.value, label: modelFilter.value, meta: "0" });
+  }
 
   return (
     <div class="ap-filter-bar">
@@ -79,6 +84,7 @@ export function FilterBar({ payload }: { payload: DashboardPayload }) {
       />
 
       <CustomSelect
+        class="ap-model-select"
         ariaLabel="Model filter"
         options={modelOptions}
         value={modelFilter.value}
@@ -90,17 +96,22 @@ export function FilterBar({ payload }: { payload: DashboardPayload }) {
         }}
       />
 
-      <SegmentedTabs
-        ariaLabel="Subagent filter"
-        options={SUB_OPTIONS}
-        value={subagentFilter.value}
-        onChange={(next) => {
-          subagentFilter.value = next;
-          expandedLogUid.value = null;
-          page.value = 1;
-          void runQuery({ savePrefs: { subagentFilter: next } });
-        }}
-      />
+      {sessionFilter.value && (
+        <button
+          type="button"
+          class="ap-chip-clear ap-session-chip"
+          title={`Session: ${sessionFilter.value} (click to clear)`}
+          onClick={() => {
+            sessionFilter.value = "";
+            expandedLogUid.value = null;
+            page.value = 1;
+            void runQuery();
+          }}
+        >
+          <span>Session · {shortSessionId(sessionFilter.value)}</span>
+          <UiIcon kind="close" size={10} />
+        </button>
+      )}
 
       {hasActiveFilters() && (
         <button
