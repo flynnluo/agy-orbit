@@ -1,36 +1,49 @@
+<div align="center">
+
 <h3>agy-orbit</h3>
 
-<sub>Zero-coupling standalone plugins for Antigravity, managed by <code>./orbit</code> with a shared native UI spec in <a href="spec/README.md"><code>spec/</code></a>.</sub>
+<p>Zero-coupling standalone plugins for Antigravity, managed by <code>./orbit</code> with a shared native UI spec in <a href="spec/README.md"><code>spec/</code></a>.</p>
 
 <p>
-<a href="https://github.com/flynnluo/agy-orbit/tags"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0f172a?style=flat-square" /></a>
-<a href="LICENSE"><img alt="License MITNC-1.1" src="https://img.shields.io/badge/license-MITNC--1.1-dc2626?style=flat-square" /></a>
-<img alt="Rust 2021" src="https://img.shields.io/badge/rust-edition%202021-334155?style=flat-square" />
+  <a href="https://github.com/flynnluo/agy-orbit/tags"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0f172a?style=flat-square" /></a>
+  <a href="LICENSE"><img alt="License MITNC-1.1" src="https://img.shields.io/badge/license-MITNC--1.1-dc2626?style=flat-square" /></a>
+  <img alt="Rust 2021" src="https://img.shields.io/badge/rust-edition%202021-334155?style=flat-square" />
 </p>
 
-<h4>Plugins</h4>
+</div>
 
-| Plugin | Version | Footprint | Scope |
-| :--- | :---: | :--- | :--- |
-| [**agy&#8209;nudge**](agy-nudge/) | `v0.1.0` | `458K`&nbsp;bin | Anti-silence progress hook &amp; CLI |
-| [**agent&#8209;pulse**](agent-pulse/) | `v0.2.0` | `865K`&nbsp;+&nbsp;`127K`&nbsp;UI | Local token, cost &amp; TTFT/TPS telemetry |
-| [**colab&#8209;slide**](colab-slide/) | `v0.2.0` | `1.2M`&nbsp;+&nbsp;`215K`&nbsp;UI | Colab `.ipynb` sync, GPU/TPU queue &amp; jobs |
+---
 
-- **agy-nudge** — Tracks per-call active execution time while skipping non-UI subagent sessions and interactive waits; enforces a blockquote progress format and exposes `agy-nudge status [--json]`.
-- **agent-pulse** — Read-only `libsqlite3` WAL engine across Antigravity, Pi, Codex, and OpenCode with Huber-RLS kinetics, `open_dashboard`, and CLI tools. In v0.2.0: de-branded `38px` top bar with `Live` pill, 50/50 KPI-aligned filter bar with `…` agent overflow, dual chart capsules, 3-state sorting, `ns-resize` drag-reorder columns, `sessionFilter` slicing, `sub` micro-badges, `3px` zero-gutter overlay scrollbars, chart-snapped integer rows, and hairline detail cards.
-- **colab-slide** — Single-writer Rust engine with SHA-256 `.ipynb` sync, SSH telemetry, dual-mode keep-alive, and queue/job schedulers over a stateless Python `colab_cli` shim (7 model-visible and 4 app-only MCP tools). In v0.2.0: Web Launch &amp; Watch auto-adopt, SSH→Kernel `Awake` fallback, stale-WS liveness &amp; reconnect-retry, de-branded `38px` top rail, and a persistent 21-command slash palette.
+### Plugins
 
-<h4>Quick Start</h4>
+| Plugin | Version | Summary |
+| :--- | :---: | :--- |
+| [**agy&#8209;nudge**](agy-nudge/) | `v0.1.0` | Anti-silence progress nudge hook and diagnostics CLI |
+| [**agent&#8209;pulse**](agent-pulse/) | `v0.2.0` | Local token, cost, cache-hit, and TTFT/TPS telemetry MCP App |
+| [**colab&#8209;slide**](colab-slide/) | `v0.2.0` | Google Colab `.ipynb` sync, Web watch &amp; adopt, and GPU/TPU jobs MCP App |
+
+### Quick Start
 
 ```bash
 git clone git@github.com:flynnluo/agy-orbit.git && cd agy-orbit
 ./orbit check && ./orbit install all
 ```
 
-<sub><b>Requires:</b> Rust (edition 2021) + system <code>libsqlite3</code> (<code>agent-pulse</code>); Node.js only when rebuilding UI bundles; Python 3 (<code>colab-slide/worker/requirements.txt</code>). Pass <code>--skip-ui</code> when <code>*/dist/app.html</code> already exists, or run <code>npm ci &amp;&amp; npm run build</code> in each <code>ui/</code> dir on a fresh clone. Reload MCP apps in Antigravity's <b>MCP Servers</b> panel after upgrading.</sub>
+> **Prerequisites:** Rust (edition 2021), system `libsqlite3` (for `agent-pulse`), and Python 3 (for `colab-slide/worker/requirements.txt`). Node.js is only needed when rebuilding UI bundles—pass `--skip-ui` when `*/dist/app.html` already exists, or run `npm ci && npm run build` inside each `ui/` directory on a fresh clone. Reload MCP Apps in Antigravity's **MCP Servers** panel after upgrading.
+
+### Reference
 
 <details>
-<summary><b><code>./orbit</code> CLI reference</b></summary>
+<summary><b>Plugin architecture &amp; highlights</b></summary>
+
+- **agy-nudge** — Tracks per-call active execution time while skipping non-UI subagent sessions and interactive waits; enforces a blockquote progress contract and exposes `agy-nudge status [--json]`.
+- **agent-pulse** — Read-only `libsqlite3` WAL engine across Antigravity, Pi, Codex, and OpenCode with Huber-RLS kinetics, `open_dashboard`, and CLI tools. In `v0.2.0`: de-branded `38px` top bar with `Live` pill, 50/50 KPI-aligned filter bar with `…` agent overflow, dual chart capsules, 3-state sorting, drag-reorder columns, `sessionFilter` slicing, `sub` micro-badges, zero-gutter overlay scrollbars, chart-snapped integer rows, and hairline detail cards.
+- **colab-slide** — Single-writer Rust engine with SHA-256 `.ipynb` sync, SSH/Kernel telemetry, dual-mode keep-alive, and queue/job schedulers over a stateless Python `colab_cli` shim (7 model-visible and 4 app-only MCP tools). In `v0.2.0`: Web Launch &amp; Watch auto-adopt, SSH→Kernel `Awake` fallback, stale-WS liveness &amp; reconnect-retry, de-branded `38px` top rail, and a persistent 21-command slash palette.
+
+</details>
+
+<details>
+<summary><b><code>./orbit</code> CLI commands</b></summary>
 
 | Command | Description |
 | :--- | :--- |
@@ -46,13 +59,13 @@ git clone git@github.com:flynnluo/agy-orbit.git && cd agy-orbit
 </details>
 
 <details>
-<summary><b>Repository layout, runtime data &amp; isolation contract</b></summary>
+<summary><b>Repository layout, runtime data &amp; isolation</b></summary>
 
 ```text
 agy-orbit/
 ├── LICENSE             # MIT + No Capture License (MITNC-1.1)
 ├── plugins.toml        # Declarative plugin registry
-├── orbit               # Bootstrap wrapper for orbit-cli (428K release binary)
+├── orbit               # Bootstrap wrapper for orbit-cli
 ├── orbit-cli/          # Standalone Rust manager CLI
 ├── spec/               # Native AGY CSS tokens & MCP App contract (non-coupled)
 ├── agy-nudge/          # PreInvocation hook + status CLI
@@ -67,8 +80,8 @@ agy-orbit/
 
 </details>
 
-<h4>License</h4>
+### License
 
-Licensed under [**MITNC-1.1**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`), derived from [`the-shop/mitnc`](https://github.com/the-shop/mitnc). Each standalone crate carries an identical `LICENSE` copy.
+Licensed under [**MITNC-1.1**](LICENSE) (`SPDX-License-Identifier: LicenseRef-MITNC-1.1`), derived from [`the-shop/mitnc`](https://github.com/the-shop/mitnc). Each standalone plugin carries an identical `LICENSE` copy.
 
-<sub>Section 2 excludes foundation AI model providers engaging in asymmetric research restrictions or asymmetric VIP gating (and their Controlled Groups, pipelines, models, and covered hosting intermediaries); accordingly, MITNC-1.1 is a source-available license rather than an OSI-approved open-source license. Third-party dependencies retain their upstream licenses.</sub>
+> Section 2 excludes foundation AI model providers engaging in asymmetric research restrictions or asymmetric VIP gating (and their Controlled Groups, pipelines, models, and covered hosting intermediaries); accordingly, MITNC-1.1 is a source-available license rather than an OSI-approved open-source license. Third-party dependencies retain their upstream licenses.
