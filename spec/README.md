@@ -37,7 +37,7 @@ Each plugin lives directly under the repository root as a completely independent
 
 ## 3. MCP App Protocol Contract
 
-- UI resource MIME: `text/html;profile=mcp-app`, URI prefix `ui://<plugin>/app.html`, single self-contained HTML under size budget (`agent-pulse`: 140 KiB, `colab-slide`: 180 KiB).
+- UI resource MIME: `text/html;profile=mcp-app`, URI prefix `ui://<plugin>/app.html`, single self-contained HTML under size budget (`agent-pulse`: 140 KiB, `colab-slide`: 220 KiB).
 - Transport: dual-framing (NDJSON & Content-Length) JSON-RPC 2.0 over stdio, bounded concurrency, clean cancellation & EOF drain.
 - App side: register `ontoolinput`/`ontoolresult`/`ontoolcancelled`/`onhostcontextchanged` before `connect()`; apply host `theme` and `styles.variables` on connect and every change; persist user mutations eagerly via app-only tools (no teardown guarantee).
 - Entrypoints (`aux_pane`, `global`) must tolerate empty `{}` input cleanly.
