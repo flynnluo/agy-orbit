@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "preact/hooks";
 import { balanceLevel, ccuChartBounds, ccuScaleMax, fmtEta, runwayLevel } from "../format";
-import { GaugeBar } from "../icons";
+import { ChevronIcon, GaugeBar } from "../icons";
 import { drawerTabSig, overviewSig, settingsSectionSig } from "../state";
 import type { CcuSample } from "../types";
 
@@ -305,7 +305,10 @@ export function UsagePanel() {
               {settings.lowCcuAutoStopEnabled ? `AUTO ≤${settings.lowCcuAutoStopThreshold}` : "WARN-ONLY"}
             </span>
           </span>
-          <span class="guard-right">Warn &lt; {settings.lowCcuWarnThreshold} CCU →</span>
+          <span class="guard-right row-gap">
+            <span>Warn &lt; {settings.lowCcuWarnThreshold} CCU</span>
+            <ChevronIcon size={12} dir="right" />
+          </span>
         </button>
       </div>
 
@@ -319,6 +322,22 @@ export function UsagePanel() {
         </div>
         <CcuChart history={ccuHistory} />
       </section>
+
+      {((usage.eligibleGpus && usage.eligibleGpus.length > 0) || (usage.eligibleTpus && usage.eligibleTpus.length > 0)) && (
+        <section class="card">
+          <div class="card-head">
+            <span>Eligible Hardware</span>
+          </div>
+          <div class="elig-tags">
+            {(usage.eligibleGpus || []).map((g) => (
+              <span key={`g-${g}`} class="code-tag tone-ok">{g}</span>
+            ))}
+            {(usage.eligibleTpus || []).map((t) => (
+              <span key={`t-${t}`} class="code-tag tone-info">{t.toLowerCase()}</span>
+            ))}
+          </div>
+        </section>
+      )}
     </div>
   );
 }

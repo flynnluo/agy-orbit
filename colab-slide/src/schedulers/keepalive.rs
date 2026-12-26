@@ -84,6 +84,25 @@ impl KeepAliveScheduler {
         }
     }
 
+    pub fn rename_session(&self, old_name: &str, new_name: &str) {
+        if old_name == new_name {
+            return;
+        }
+        let updated = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if st.in_flight.remove(old_name) {
+                st.in_flight.insert(new_name.to_owned());
+            }
+            let Some(val) = st.states.remove(old_name) else {
+                return;
+            };
+            st.states.insert(new_name.to_owned(), val.clone());
+            (val, st.states.clone())
+        };
+        (self.cb.on_update)(new_name, updated.0);
+        (self.cb.persist)(updated.1);
+    }
+
     pub fn disable_all(&self, reason: &str) {
         let (changed, all) = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
@@ -306,7 +325,28 @@ impl KeepAliveScheduler {
                 st.states.get(&name).and_then(|v| v.get("enabledAt").cloned())
             };
 
-            let res = (self.cb.ping)(&name, &mode);
+            let mut res = (self.cb.ping)(&name, &mode);
+            let mut used_kernel_fallback: Option<String> = None;
+            if mode == "ssh" {
+                let first_ok = res.get("ok").and_then(Value::as_bool) == Some(true);
+                let first_busy = res.get("skipped").and_then(Value::as_bool) == Some(true)
+                    && res.get("reason").and_then(Value::as_str) == Some("busy");
+                let first_kind = res.get("errorKind").and_then(Value::as_str).unwrap_or("");
+                if !first_ok
+                    && !first_busy
+                    && matches!(first_kind, "ssh_limit_429" | "missing_key" | "rsa_unsupported")
+                    && (self.cb.get_session_status)(&name) == "idle"
+                {
+                    let fb = (self.cb.ping)(&name, "kernel");
+                    let fb_ok = fb.get("ok").and_then(Value::as_bool) == Some(true);
+                    let fb_busy = fb.get("skipped").and_then(Value::as_bool) == Some(true)
+                        && fb.get("reason").and_then(Value::as_str) == Some("busy");
+                    if fb_ok || fb_busy {
+                        used_kernel_fallback = Some(first_kind.to_owned());
+                        res = fb;
+                    }
+                }
+            }
             let done_at = now_ms();
             let mut alerts: Vec<(&'static str, String, String)> = Vec::new();
             let (snap, all) = {
@@ -321,11 +361,29 @@ impl KeepAliveScheduler {
                 {
                     continue;
                 }
+                let prev_result = val.get("lastResult").and_then(Value::as_str).unwrap_or("").to_owned();
                 let skipped_busy = res.get("skipped").and_then(Value::as_bool) == Some(true)
                     && res.get("reason").and_then(Value::as_str) == Some("busy");
                 let ok = res.get("ok").and_then(Value::as_bool) == Some(true);
                 if let Some(obj) = val.as_object_mut() {
-                    if skipped_busy || ok {
+                    if let Some(ssh_kind) = used_kernel_fallback {
+                        obj.insert("lastPingAt".to_owned(), json!(done_at));
+                        obj.insert("nextPingAt".to_owned(), json!(done_at + iv * 60_000));
+                        obj.insert("consecutiveFailures".to_owned(), json!(0));
+                        obj.insert("lastResult".to_owned(), json!("ok_kernel_fallback"));
+                        obj.insert("lastErrorKind".to_owned(), json!(ssh_kind));
+                        obj.insert(
+                            "lastError".to_owned(),
+                            json!(format!("SSH {ssh_kind}; kept awake via Kernel fallback.")),
+                        );
+                        if prev_result != "ok_kernel_fallback" {
+                            alerts.push((
+                                "warning",
+                                "keepalive_ssh_fallback".to_owned(),
+                                format!("SSH keep-alive ({ssh_kind}) fell back to Kernel ping for '{name}'."),
+                            ));
+                        }
+                    } else if skipped_busy || ok {
                         obj.insert("lastPingAt".to_owned(), json!(done_at));
                         obj.insert("nextPingAt".to_owned(), json!(done_at + iv * 60_000));
                         obj.insert("consecutiveFailures".to_owned(), json!(0));

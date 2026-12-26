@@ -117,6 +117,15 @@ impl ColabBackend for ShimBackend {
         self.call_ok("adopt_orphan", json!({ "endpoint": endpoint, "name": name }), 25_000, None)
     }
 
+    fn rename_session(&self, old_name: &str, new_name: &str) -> Value {
+        self.call_ok(
+            "rename_session",
+            json!({ "oldName": old_name, "newName": new_name }),
+            15_000,
+            None,
+        )
+    }
+
     fn get_web_url(&self, name: Option<&str>, endpoint: Option<&str>) -> Value {
         self.call_ok("get_web_url", json!({ "name": name, "endpoint": endpoint }), 15_000, None)
     }

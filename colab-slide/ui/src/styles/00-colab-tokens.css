@@ -7,6 +7,7 @@
   --cs-ok-border: color-mix(in srgb, var(--agy-ok-fg) 38%, transparent);
   --cs-warn-border: color-mix(in srgb, var(--agy-warn-fg) 34%, transparent);
   --cs-err-border: color-mix(in srgb, var(--agy-err-fg) 36%, transparent);
+  --cs-focus-ring: 0 0 0 2px color-mix(in srgb, var(--agy-ring) 26%, transparent);
 }
 
 html[data-theme="dark"],
@@ -15,6 +16,7 @@ html[data-theme="dark"],
   --cs-ok-border: color-mix(in srgb, var(--agy-ok-fg) 34%, transparent);
   --cs-warn-border: color-mix(in srgb, var(--agy-warn-fg) 32%, transparent);
   --cs-err-border: color-mix(in srgb, var(--agy-err-fg) 34%, transparent);
+  --cs-focus-ring: 0 0 0 2px color-mix(in srgb, var(--agy-ring) 28%, transparent);
 }
 
 button {
@@ -29,17 +31,119 @@ button:disabled {
 }
 
 button:focus-visible,
-input:focus-visible,
 select:focus-visible,
-textarea:focus-visible {
-  outline: 2px solid color-mix(in srgb, var(--agy-ring) 70%, transparent);
+input:not(.composer-in):not(.cap-rename-in):not(.cs-check-in):focus-visible,
+textarea:not(.composer-in):not(.cell-editor):focus-visible {
+  outline: 2px solid color-mix(in srgb, var(--agy-ring) 68%, transparent);
   outline-offset: 1px;
+}
+
+/* Harmonize kit Select & compact buttons to strict 26px / r-md control tier */
+.orbit-select-trigger {
+  height: 26px;
+  min-width: 92px;
+  padding: 0 8px;
+  border-radius: var(--agy-r-md);
+  font-size: 11.5px;
+}
+
+.orbit-btn--sm,
+.orbit-btn--xs {
+  border-radius: var(--agy-r-md);
+}
+
+/* Custom accessible flat rounded-square checkbox (no browser-native blue square) */
+.cs-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--agy-fg-2);
+  cursor: pointer;
+  user-select: none;
+  position: relative;
+}
+.cs-check:hover {
+  color: var(--agy-fg);
+}
+.cs-check-in {
+  position: absolute;
+  opacity: 0;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  pointer-events: none;
+}
+.cs-check-box {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  border-radius: 4px;
+  border: 1px solid var(--agy-border-strong);
+  background: var(--agy-bg);
+  color: var(--agy-accent-fg);
+  transition:
+    background var(--agy-dur-fast) var(--agy-ease-standard),
+    border-color var(--agy-dur-fast) var(--agy-ease-standard),
+    box-shadow var(--agy-dur-fast) var(--agy-ease-standard);
+}
+.cs-check-in:checked + .cs-check-box {
+  background: var(--agy-accent);
+  border-color: var(--agy-accent);
+}
+.cs-check-in:focus-visible + .cs-check-box {
+  box-shadow: var(--cs-focus-ring);
+  border-color: var(--agy-accent);
+}
+.cs-check-mark {
+  animation: agy-check-pop 140ms var(--agy-ease-decel) both;
+}
+.cs-check-lbl {
+  line-height: 1.25;
+}
+
+/* Unified segmented filter bar (replaces stray 999px chip-tabs) */
+.filter-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 1px;
+  padding: 2px;
+  height: 24px;
+  border-radius: var(--agy-r-md);
+  border: 1px solid var(--agy-border);
+  background: var(--agy-muted);
+}
+.chip-tab {
+  display: inline-flex;
+  align-items: center;
+  height: 18px;
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+  border-radius: calc(var(--agy-r-md) - 2px);
+  color: var(--agy-fg-2);
+  white-space: nowrap;
+  transition:
+    background var(--agy-dur-fast) var(--agy-ease-standard),
+    color var(--agy-dur-fast) var(--agy-ease-standard);
+}
+.chip-tab:hover {
+  color: var(--agy-fg);
+}
+.chip-tab.active {
+  background: var(--agy-bg);
+  color: var(--agy-fg);
+  font-weight: 600;
+  box-shadow: var(--agy-shadow-thumb);
 }
 
 .grow { flex: 1 1 auto; min-width: 0; }
 .muted { color: var(--agy-fg-2); }
-.xs-txt { font-size: 11.5px; }
+.xs-txt { font-size: 11px; }
 .tabular { font-variant-numeric: tabular-nums; }
 .row-between { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
-.row-gap { display: inline-flex; align-items: center; gap: 4px; }
+.row-gap { display: inline-flex; align-items: center; gap: 5px; }
 .err-text { color: var(--agy-err-fg); }

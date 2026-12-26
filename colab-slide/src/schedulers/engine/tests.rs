@@ -67,7 +67,10 @@ impl RuntimeEngine {
             self.stop_calls.lock().unwrap().push((name.map(str::to_owned), endpoint.map(str::to_owned), reason.to_owned()));
             json!({ "ok": true, "endpoint": endpoint.unwrap_or("ep-x") })
         }
-        fn adopt_orphan(&self, ep: &str, nm: Option<&str>) -> Value { json!({ "ok": true, "session": { "name": nm.unwrap_or("o"), "endpoint": ep, "status": "idle" } }) }
+        fn adopt_orphan(&self, ep: &str, nm: Option<&str>) -> Value { json!({ "ok": true, "session": { "name": nm.unwrap_or("o"), "endpoint": ep, "hardwareLabel": "A100", "status": "idle" } }) }
+        fn rename_session(&self, old: &str, new_name: &str) -> Value {
+            json!({ "ok": true, "oldName": old, "session": { "name": new_name, "endpoint": "ep1", "hardwareLabel": "A100", "status": "idle" } })
+        }
         fn get_web_url(&self, _: Option<&str>, _: Option<&str>) -> Value { json!({ "ok": true, "url": "https://colab.research.google.com" }) }
         fn get_history(&self, _: &str, _: usize) -> Value { json!({ "ok": true, "events": [] }) }
         fn diagnostics(&self, _: bool) -> Value { json!({ "ok": true }) }
@@ -274,6 +277,115 @@ impl RuntimeEngine {
         let stops = fb.stop_calls.lock().unwrap();
         assert_eq!(stops.len(), 1);
         assert_eq!(stops[0].1.as_deref(), Some("ep-new"));
+        eng.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keepalive_ssh_429_falls_back_to_kernel_when_idle() {
+        let fb = FakeBackend::new();
+        *fb.ping_fn.lock().unwrap() = Box::new(|_, _| json!({ "ok": true }));
+        let (eng, dir) = make_engine("kafb", Arc::clone(&fb));
+        eng.insert_session_for_test(json!({ "name": "s1", "endpoint": "ep1", "status": "idle" }));
+        eng.keep_alive.configure("s1", true, Some("ssh"), Some(5), Some(2.0), Some(false));
+
+        // Override ping behavior via KeepAliveScheduler directly with a mock closure.
+        let calls = Arc::new(Mutex::new(Vec::<String>::new()));
+        let calls_c = Arc::clone(&calls);
+        let ka = KeepAliveScheduler::new(crate::schedulers::keepalive::KeepAliveCallbacks {
+            get_session_status: Arc::new(|_| "idle".to_owned()),
+            ping: Arc::new(move |_, mode| {
+                calls_c.lock().unwrap().push(mode.to_owned());
+                if mode == "ssh" {
+                    json!({ "ok": false, "errorKind": "ssh_limit_429", "error": "429" })
+                } else {
+                    json!({ "ok": true })
+                }
+            }),
+            stop_session: Arc::new(|_, _| json!({ "ok": true })),
+            get_defaults: Arc::new(|| ("ssh".to_owned(), 5, 2.0)),
+            on_update: Arc::new(|_, _| {}),
+            on_alert: Arc::new(|_, _, _| {}),
+            persist: Arc::new(|_| {}),
+        });
+        ka.configure("s1", true, Some("ssh"), Some(5), Some(2.0), Some(false));
+        ka.force_due("s1");
+        ka.tick();
+
+        let st = ka.get("s1").unwrap();
+        assert_eq!(st["enabled"], true);
+        assert_eq!(st["lastResult"], "ok_kernel_fallback");
+        assert_eq!(st["consecutiveFailures"], 0);
+        assert_eq!(*calls.lock().unwrap(), vec!["ssh".to_owned(), "kernel".to_owned()]);
+
+        eng.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn rename_session_migrates_state_binding_keepalive_and_console() {
+        let fb = FakeBackend::new();
+        let (eng, dir) = make_engine("rename", Arc::clone(&fb));
+        eng.insert_session_for_test(json!({ "name": "s1", "endpoint": "ep1", "hardwareLabel": "A100", "status": "idle" }));
+        eng.set_binding_for_test("s1", json!({ "location": "local", "path": "/tmp/nb.ipynb" }));
+        eng.keep_alive.configure("s1", true, Some("kernel"), Some(10), Some(4.0), Some(false));
+        eng.bus.handle_runtime_event(
+            "exec_event",
+            json!({ "sessionName": "s1", "runId": "r1", "event": "started", "label": "cell", "origin": "sidebar" }),
+        );
+
+        let res = eng.rename_session("s1", "train-a100");
+        assert_eq!(res["ok"], true);
+        assert_eq!(res["newName"], "train-a100");
+        assert!(!eng.is_session_alive("s1"));
+        assert!(eng.is_session_alive("train-a100"));
+        assert!(!eng.has_binding_for_test("s1"));
+        assert!(eng.has_binding_for_test("train-a100"));
+        assert!(eng.keep_alive.get("s1").is_none());
+        assert_eq!(eng.keep_alive.get("train-a100").unwrap()["enabled"], true);
+        assert!(eng.bus.get_console_items("s1").is_empty());
+        assert_eq!(eng.bus.get_console_items("train-a100").len(), 1);
+        assert_eq!(eng.bus.get_console_items("train-a100")[0]["sessionName"], "train-a100");
+
+        eng.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn web_watch_ignores_existing_orphans_and_adopts_new_one() {
+        let fb = FakeBackend::new();
+        *fb.endpoints.lock().unwrap() = vec!["ep-old".to_owned()];
+        let tick = Arc::new(AtomicUsize::new(0));
+        let tick_c = Arc::clone(&tick);
+        *fb.sync_fn.lock().unwrap() = Box::new(move || {
+            let n = tick_c.fetch_add(1, Ordering::SeqCst);
+            let mut orphans = vec![json!({ "endpoint": "ep-old", "hardwareLabel": "T4", "isOrphan": true })];
+            if n >= 1 {
+                orphans.push(json!({ "endpoint": "ep-new", "hardwareLabel": "A100", "isOrphan": true }));
+            }
+            json!({ "ok": true, "sessions": [], "orphans": orphans, "pruned": [] })
+        });
+
+        let (eng, dir) = make_engine("watch", Arc::clone(&fb));
+        let prof = eng
+            .upsert_profile(json!({
+                "name": "web-a100",
+                "webUrl": "https://colab.research.google.com/drive/abc",
+                "keepAlive": { "enabled": true, "mode": "kernel", "intervalMin": 7, "maxHours": 3.0 }
+            }).as_object().unwrap())
+            .unwrap();
+        assert_eq!(prof["webUrl"], "https://colab.research.google.com/drive/abc");
+
+        let w = eng.start_web_watch(Some("my-web"), Some("web-a100"), Some(30));
+        assert_eq!(w["status"], "watching");
+        assert_eq!(w["webUrl"], "https://colab.research.google.com/drive/abc");
+
+        let done = eng.wait_web_watch(Duration::from_secs(12), None).unwrap();
+        assert_eq!(done["status"], "adopted");
+        assert_eq!(done["adoptedSession"]["endpoint"], "ep-new");
+        assert_eq!(done["adoptedSession"]["name"], "my-web");
+        assert_eq!(eng.keep_alive.get("my-web").unwrap()["intervalMin"], 7);
+
         eng.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }

@@ -1,6 +1,6 @@
 import { Button } from "../kit";
 import { balanceLevel, isActiveQueue, runwayLevel, type Tone } from "../format";
-import { CheckIcon, GearIcon, Logo, RefreshIcon } from "../icons";
+import { CheckIcon, RefreshIcon, SlidersIcon } from "../icons";
 import {
   drawerTabSig,
   loadOverview,
@@ -16,6 +16,7 @@ export function TopRail() {
   const settings = ov?.settings;
   const activeQueues = (ov?.queues || []).filter(isActiveQueue).length;
   const activeJobs = (ov?.jobs || []).filter((j) => !["completed", "failed", "cancelled"].includes(j.status)).length;
+  const isWatching = Boolean(ov?.webWatch?.active);
   const launchCount = activeQueues + activeJobs;
   const drawer = drawerTabSig.value;
   const refreshing = refreshingSig.value;
@@ -32,34 +33,29 @@ export function TopRail() {
 
   return (
     <header class="top-header orbit-flat-bar">
-      <div class="top-brand-area">
-        <Logo size={18} />
-        <span class="brand-name">Colab Slide</span>
-      </div>
+      <button
+        type="button"
+        class={`ccu-pill ${drawer === "usage" ? "active" : ""}`}
+        aria-pressed={drawer === "usage"}
+        onClick={() => toggleDrawer("usage")}
+        title={`CCU balance (${balLvl.tag}) · burn rate · runway (${runLvl.tag})`}
+      >
+        {usage?.ok ? (
+          <>
+            <span class={`ccu-bal tone-${balLvl.tone}`}>{usage.balance?.toFixed(2)}</span>
+            <span class="sep">·</span>
+            <span class={`ccu-rate ${rate > 0 ? "is-active" : ""}`}>{rate.toFixed(2)}/h</span>
+            <span class="sep ccu-est">·</span>
+            <span class={`ccu-est tone-${runLvl.tone}`}>
+              {usage.estimatedHours != null ? `${usage.estimatedHours.toFixed(1)}h` : "∞"}
+            </span>
+          </>
+        ) : (
+          <span>CCU —</span>
+        )}
+      </button>
 
       <div class="top-header-right">
-        <button
-          type="button"
-          class={`ccu-pill ${drawer === "usage" ? "active" : ""}`}
-          aria-pressed={drawer === "usage"}
-          onClick={() => toggleDrawer("usage")}
-          title={`CCU balance (${balLvl.tag}) · burn rate · runway (${runLvl.tag})`}
-        >
-          {usage?.ok ? (
-            <>
-              <span class={`ccu-bal tone-${balLvl.tone}`}>{usage.balance?.toFixed(2)}</span>
-              <span class="sep">·</span>
-              <span class={`ccu-rate ${rate > 0 ? "is-active" : ""}`}>{rate.toFixed(2)}/h</span>
-              <span class="sep ccu-est">·</span>
-              <span class={`ccu-est tone-${runLvl.tone}`}>
-                {usage.estimatedHours != null ? `${usage.estimatedHours.toFixed(1)}h` : "∞"}
-              </span>
-            </>
-          ) : (
-            <span>CCU —</span>
-          )}
-        </button>
-
         <Button
           variant="subtle"
           size="sm"
@@ -69,7 +65,8 @@ export function TopRail() {
           onClick={() => toggleDrawer("launch")}
           title="Launch on Web, adopt orphan, jobs, profiles & CLI queue"
         >
-          <span>Launch</span>
+          {isWatching && <span class="led busy" aria-hidden="true" />}
+          <span>{isWatching ? "Watching" : "Launch"}</span>
           {launchCount > 0 ? <span class="pill-count">{launchCount}</span> : null}
         </Button>
 
@@ -84,9 +81,9 @@ export function TopRail() {
           aria-label="Refresh control plane"
         >
           {refreshDone ? (
-            <CheckIcon size={13} class="orbit-check-pop" />
+            <CheckIcon size={14} class="orbit-check-pop" />
           ) : (
-            <RefreshIcon size={13} class={refreshing ? "orbit-spin-smooth" : undefined} />
+            <RefreshIcon size={14} class={refreshing ? "orbit-spin-smooth" : undefined} />
           )}
         </Button>
 
@@ -100,7 +97,7 @@ export function TopRail() {
           title="Settings & Diagnostics"
           aria-label="Settings & Diagnostics"
         >
-          <GearIcon size={14} />
+          <SlidersIcon size={14} />
         </Button>
       </div>
     </header>

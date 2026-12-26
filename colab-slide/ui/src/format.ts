@@ -210,6 +210,38 @@ export function fmtDuration(sec?: number | null): string {
   return `${s}s`;
 }
 
+export function fmtDurationMs(ms?: number | null): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)}ms`;
+  if (ms < 10_000) return `${(ms / 1000).toFixed(1)}s`;
+  return fmtDuration(ms / 1000);
+}
+
+export function fmtClockTime(ts?: number | null): string {
+  if (typeof ts !== "number" || !Number.isFinite(ts) || ts <= 0) return "";
+  const d = new Date(ts);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}:${String(d.getSeconds()).padStart(2, "0")}`;
+}
+
+export function copyText(text: string): Promise<boolean> {
+  if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+    return navigator.clipboard.writeText(text).then(() => true, () => false);
+  }
+  try {
+    const ta = document.createElement("textarea");
+    ta.value = text;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand("copy");
+    ta.remove();
+    return Promise.resolve(ok);
+  } catch {
+    return Promise.resolve(false);
+  }
+}
+
 export function fmtExactUptime(baseSec?: number | null, sampledAt?: number, now = Date.now()): string {
   if (typeof baseSec !== "number" || !Number.isFinite(baseSec)) return "—";
   const elapsed = sampledAt ? Math.max(0, Math.floor((now - sampledAt) / 1000)) : 0;

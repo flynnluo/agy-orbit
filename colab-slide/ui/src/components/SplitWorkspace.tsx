@@ -1,11 +1,14 @@
 import { Button, CustomSelect } from "../kit";
-import { useRef } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { openLink } from "../bridge";
-import { ExternalIcon } from "../icons";
+import { fmtCountdown } from "../format";
+import { ExternalIcon, PlayIcon, TerminalIcon } from "../icons";
 import {
   activeSessionSig,
   callUiAction,
   drawerTabSig,
+  executeEmptyComposerCommand,
+  nowTickSig,
   overviewSig,
   secondarySessionSig,
   selectSession,
@@ -18,6 +21,8 @@ import { NotebookPane } from "./NotebookPane";
 
 export function SplitWorkspace() {
   const wrapRef = useRef<HTMLDivElement>(null);
+  const [emptyCmd, setEmptyCmd] = useState("");
+  const [emptyOut, setEmptyOut] = useState<string | null>(null);
   const ov = overviewSig.value;
   const sessions = ov?.sessions || [];
   const orphans = ov?.orphans || [];
@@ -37,15 +42,25 @@ export function SplitWorkspace() {
   };
 
   if (!primary) {
+    const watch = ov?.webWatch;
+    const defaultUrl = ov?.settings.defaultWebUrl?.trim() || "https://colab.research.google.com/";
+    const openWebAndWatch = async () => {
+      await openLink(defaultUrl);
+      try {
+        await callUiAction("web_watch_start", { timeoutSec: 180 });
+      } catch (err) {
+        showToast(err instanceof Error ? err.message : String(err));
+      }
+    };
     return (
       <div class="workspace-empty">
         <div class="empty-hero-card">
           <h2>No active Colab runtime</h2>
           <p class="muted-note">
-            Open Colab Web to allocate a GPU/TPU (browser has higher priority than CLI), then sync &amp; adopt it here to run notebooks and browse files.
+            Open Colab Web to allocate a GPU/TPU with browser priority. Watch mode will auto-adopt the new runtime once connected.
           </p>
           <div class="launch-actions center">
-            <Button variant="primary" size="sm" class="launch-web-btn" onClick={() => void openLink("https://colab.research.google.com/")}>
+            <Button variant="primary" size="sm" class="launch-web-btn" onClick={() => void openWebAndWatch()}>
               <span>Open Colab Web</span>
               <ExternalIcon size={12} />
             </Button>
@@ -53,6 +68,57 @@ export function SplitWorkspace() {
               Launch &amp; Jobs
             </Button>
           </div>
+          <form
+            class="empty-cmd-form"
+            onSubmit={async (e) => {
+              e.preventDefault();
+              const raw = emptyCmd.trim();
+              if (!raw) return;
+              setEmptyCmd("");
+              try {
+                const out = await executeEmptyComposerCommand(raw);
+                setEmptyOut(out);
+              } catch (err) {
+                setEmptyOut(err instanceof Error ? err.message : String(err));
+              }
+            }}
+          >
+            <div class="composer-shell">
+              <span class="composer-cmd-btn" aria-hidden="true">
+                <TerminalIcon size={14} />
+              </span>
+              <input
+                class="composer-in"
+                placeholder="/watch [name] · /adopt <ep> · /status · /help"
+                value={emptyCmd}
+                onInput={(e) => setEmptyCmd((e.target as HTMLInputElement).value)}
+              />
+              <Button
+                variant={emptyCmd.trim() ? "primary" : "subtle"}
+                size="sm"
+                class="composer-run-btn"
+                type="submit"
+                disabled={!emptyCmd.trim()}
+              >
+                <PlayIcon size={10} />
+                <span>Run</span>
+              </Button>
+            </div>
+            {emptyOut && <pre class="empty-cmd-out">{emptyOut}</pre>}
+          </form>
+          {watch?.active && (
+            <div class="watch-banner">
+              <span class="row-gap" style={{ minWidth: 0 }}>
+                <span class="led busy" />
+                <span class="watch-txt">
+                  Watching for new Web runtime{watch.expiresAt ? ` · ${fmtCountdown(watch.expiresAt, nowTickSig.value)}` : ""}
+                </span>
+              </span>
+              <Button variant="ghost" size="xs" tone="danger" onClick={() => void callUiAction("web_watch_stop")}>
+                Stop Watch
+              </Button>
+            </div>
+          )}
           {orphans.length > 0 && (
             <div class="hw-list" style={{ width: "100%", marginTop: "4px" }}>
               {orphans.map((o) => (

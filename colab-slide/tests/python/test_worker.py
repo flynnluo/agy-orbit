@@ -127,6 +127,163 @@ class SlimShimTests(unittest.TestCase):
         a_sig = list(inspect.signature(adapter.ColabAdapter._try_reconcile_assignment).parameters.keys())[1:]
         self.assertEqual(a_sig, w_sig)
 
+    def test_adopt_auto_naming_and_rename_session(self) -> None:
+        fake_proxy = mock.MagicMock(token="tok-1", url="https://example.invalid")
+        fake_proxy.expires_at.return_value = None
+        fake_accel = mock.MagicMock(value="A100")
+        fake_variant = mock.MagicMock()
+        fake_variant.name = "GPU"
+        fake_shape = mock.MagicMock()
+        fake_shape.name = "HIGH_RAM"
+        fake_assignment = mock.MagicMock(
+            endpoint="ep-web-1",
+            runtime_proxy_info=fake_proxy,
+            accelerator=fake_accel,
+            variant=fake_variant,
+            machine_shape=fake_shape,
+        )
+
+        class FakeStore:
+            def __init__(self) -> None:
+                self.items: dict = {}
+
+            def list(self) -> dict:
+                return dict(self.items)
+
+            def get(self, name: str):
+                return self.items.get(name)
+
+            def add(self, state) -> None:
+                self.items[state.name] = state
+
+            def remove(self, name: str) -> None:
+                self.items.pop(name, None)
+
+        class FakeSessionState:
+            def __init__(self, **kw) -> None:
+                self.last_execution = None
+                self.running = None
+                self.kernel_id = None
+                self.session_id = None
+                self.__dict__.update(kw)
+
+        store = FakeStore()
+        inst = adapter.ColabAdapter.__new__(adapter.ColabAdapter)
+        inst._lock = threading.RLock()
+        inst._store = store
+        inst._history = mock.MagicMock()
+        fake_client = mock.MagicMock()
+        fake_client.list_assignments.return_value = [fake_assignment]
+        inst._get_client = lambda: fake_client
+
+        with mock.patch.object(adapter, "SessionState", FakeSessionState), \
+             mock.patch.object(adapter, "shape_display_label", return_value="High-RAM"):
+            r1 = inst.adopt_orphan("ep-web-1")
+            self.assertTrue(r1["ok"])
+            self.assertEqual(r1["session"]["name"], "web-a100-1")
+
+            r2 = inst.adopt_orphan("ep-web-1")
+            self.assertTrue(r2["ok"])
+            self.assertEqual(r2["session"]["name"], "web-a100-2")
+
+            dup = inst.rename_session("web-a100-1", "web-a100-2")
+            self.assertFalse(dup["ok"])
+            self.assertIn("already exists", dup["error"])
+
+            miss = inst.rename_session("nope", "x")
+            self.assertFalse(miss["ok"])
+
+            ren = inst.rename_session("web-a100-1", "train-main")
+            self.assertTrue(ren["ok"])
+            self.assertEqual(ren["oldName"], "web-a100-1")
+            self.assertEqual(ren["session"]["name"], "train-main")
+            self.assertIsNone(store.get("web-a100-1"))
+            self.assertIsNotNone(store.get("train-main"))
+
+    def test_session_actor_stale_ws_detection_and_retry(self) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+
+        fake_adapter = mock.MagicMock()
+        fake_adapter.get_session_refreshed.return_value = mock.MagicMock(
+            token="tok", url="https://example.invalid", kernel_id="k1", session_id="s1"
+        )
+        pool = ThreadPoolExecutor(max_workers=1)
+        actor = session_actor.SessionActor("s1", fake_adapter, lambda *_: None, io_pool=pool, exec_pool=pool)
+
+        # Alive fresh unstarted runtime
+        self.assertTrue(actor._is_runtime_alive_sync(mock.MagicMock(_kernel_client=None)))
+
+        # Dead connection_ready
+        ws_dead_ready = mock.MagicMock(shutting_down=False)
+        ws_dead_ready.connection_ready.is_set.return_value = False
+        rt_dead_ready = mock.MagicMock(_kernel_client=mock.MagicMock(_manager=mock.MagicMock(client=ws_dead_ready)))
+        self.assertFalse(actor._is_runtime_alive_sync(rt_dead_ready))
+
+        # Dead connection thread
+        ws_dead_th = mock.MagicMock(shutting_down=False)
+        ws_dead_th.connection_ready.is_set.return_value = True
+        ws_dead_th.connection_thread.is_alive.return_value = False
+        rt_dead_th = mock.MagicMock(_kernel_client=mock.MagicMock(_manager=mock.MagicMock(client=ws_dead_th)))
+        self.assertFalse(actor._is_runtime_alive_sync(rt_dead_th))
+
+        # Failed idle ping
+        ws_bad_ping = mock.MagicMock(shutting_down=False)
+        ws_bad_ping.connection_ready.is_set.return_value = True
+        ws_bad_ping.connection_thread.is_alive.return_value = True
+        ws_bad_ping.kernel_socket.sock.connected = True
+        ws_bad_ping.kernel_socket.sock.ping.side_effect = OSError("broken pipe")
+        actor._last_ws_used = session_actor.time.monotonic() - 60.0
+        rt_bad_ping = mock.MagicMock(_kernel_client=mock.MagicMock(_manager=mock.MagicMock(client=ws_bad_ping)))
+        self.assertFalse(actor._is_runtime_alive_sync(rt_bad_ping))
+
+        # Transparent retry once on pre-output connection loss (run_silent)
+        calls = {"n": 0}
+
+        def _make_rt_silent(*_args, **_kw):
+            rt = mock.MagicMock(_kernel_client=None)
+
+            def _exec(*_a, **_k):
+                calls["n"] += 1
+                if calls["n"] == 1:
+                    raise RuntimeError("Connection was lost.")
+                return [{"output_type": "stream", "name": "stdout", "text": "recovered"}]
+
+            rt.execute_code.side_effect = _exec
+            return rt
+
+        with mock.patch.object(session_actor, "ColabRuntime", side_effect=_make_rt_silent):
+            res = actor._run_silent_sync("print(1)", "probe", 10.0)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["stdout"], "recovered")
+            self.assertEqual(calls["n"], 2)
+
+        # No retry when output was already emitted
+        actor._invalidate_runtime_sync()
+        exec_calls = {"n": 0}
+
+        def _make_rt_partial(*_args, **_kw):
+            rt = mock.MagicMock(_kernel_client=None)
+
+            def _exec(*_a, output_hook=None, **_k):
+                exec_calls["n"] += 1
+                if output_hook:
+                    output_hook({"output_type": "stream", "name": "stdout", "text": "partial"})
+                raise RuntimeError("Connection was lost.")
+
+            rt.execute_code.side_effect = _exec
+            return rt
+
+        with mock.patch.object(session_actor, "ColabRuntime", side_effect=_make_rt_partial):
+            res2 = actor._execute_sync(
+                run_id="r1", code="x", file_path=None, cells=None, origin="sidebar",
+                cell_id="c1", env_vars=None, argv=None, timeout_sec=10.0,
+                save_images_dir=None, log_history=False,
+            )
+            self.assertFalse(res2["ok"])
+            self.assertEqual(exec_calls["n"], 1)
+
+        pool.shutdown(wait=False)
+
 
 if __name__ == "__main__":
     unittest.main()

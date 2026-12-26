@@ -15,6 +15,7 @@ const ALLOWED_WORKER_EVENTS: &[&str] = &[
     "overview_updated",
     "session_updated",
     "session_removed",
+    "session_renamed",
     "usage_updated",
     "probe_updated",
     "keepalive_updated",
@@ -23,6 +24,7 @@ const ALLOWED_WORKER_EVENTS: &[&str] = &[
     "profile_updated",
     "settings_updated",
     "diagnostics_updated",
+    "web_watch_updated",
     "alert",
 ];
 
@@ -278,6 +280,33 @@ impl EventBus {
             .lock()
             .map(|g| g.console_by_session.get(name).cloned().unwrap_or_default())
             .unwrap_or_default()
+    }
+
+    pub fn rename_session(&self, old_name: &str, new_name: &str) {
+        if old_name == new_name {
+            return;
+        }
+        if let Ok(mut inner) = self.inner.lock() {
+            if let Some(mut items) = inner.console_by_session.remove(old_name) {
+                for it in &mut items {
+                    if let Some(obj) = it.as_object_mut() {
+                        obj.insert("sessionName".to_owned(), json!(new_name));
+                        if let Some(rid) = obj.get("runId").and_then(Value::as_str).map(str::to_owned) {
+                            obj.insert("id".to_owned(), json!(format!("{new_name}-{rid}")));
+                        }
+                    }
+                }
+                inner.console_by_session.insert(new_name.to_owned(), items);
+            }
+        }
+    }
+
+    pub fn clear_console(&self, session_name: &str) {
+        if let Ok(mut inner) = self.inner.lock() {
+            if let Some(items) = inner.console_by_session.get_mut(session_name) {
+                items.clear();
+            }
+        }
     }
 
     pub fn seed_session_history(&self, name: &str, events: &[Value]) -> Vec<Value> {

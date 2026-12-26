@@ -7,7 +7,7 @@ const __dirname = dirname(fileURLToPath(import.meta.url));
 const pluginManifest = JSON.parse(await readFile(join(__dirname, "../plugin/plugin.json"), "utf8"));
 const version = String(pluginManifest.version || "0.0.0").trim();
 const outHtml = join(__dirname, "../dist/app.html");
-const maxBytes = 180 * 1024;
+const maxBytes = 220 * 1024;
 
 const jsResult = await build({
   entryPoints: [join(__dirname, "src/main.tsx")],

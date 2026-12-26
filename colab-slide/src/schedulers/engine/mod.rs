@@ -23,7 +23,7 @@ use crate::mcp_stdio::CancelToken;
 use serde_json::{json, Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -56,6 +56,8 @@ struct EngineState {
     last_probe_at: u64,
     last_low_ccu_alert_at: u64,
     auto_stop_triggered: bool,
+    web_watch: Option<Value>,
+    watch_cancel: Option<Arc<AtomicBool>>,
 }
 
 pub struct RuntimeEngine {
@@ -65,6 +67,7 @@ pub struct RuntimeEngine {
     state: Mutex<EngineState>,
     last_viewer_poll_at: AtomicU64,
     stopping: Arc<(Mutex<bool>, Condvar)>,
+    watch_cv: (Mutex<u64>, Arc<Condvar>),
     ticker_join: Mutex<Option<thread::JoinHandle<()>>>,
     pub queues: Arc<QueueScheduler>,
     pub keep_alive: Arc<KeepAliveScheduler>,
@@ -268,9 +271,12 @@ impl RuntimeEngine {
                     last_probe_at: 0,
                     last_low_ccu_alert_at: 0,
                     auto_stop_triggered: false,
+                    web_watch: None,
+                    watch_cancel: None,
                 }),
                 last_viewer_poll_at: AtomicU64::new(0),
                 stopping: Arc::new((Mutex::new(false), Condvar::new())),
+                watch_cv: (Mutex::new(0), Arc::new(Condvar::new())),
                 ticker_join: Mutex::new(None),
                 queues,
                 keep_alive,
@@ -369,6 +375,12 @@ impl RuntimeEngine {
             *g = true;
             cv.notify_all();
         }
+        if let Ok(st) = self.state.lock() {
+            if let Some(flag) = &st.watch_cancel {
+                flag.store(true, Ordering::SeqCst);
+            }
+        }
+        self.notify_watch();
         self.queues.shutdown();
         self.jobs.shutdown();
         if let Some(handle) = self.ticker_join.lock().ok().and_then(|mut g| g.take()) {
@@ -503,8 +515,17 @@ impl RuntimeEngine {
             "settings": st.settings,
             "diagnostics": st.diagnostics,
             "alerts": alerts_tail,
+            "webWatch": st.web_watch,
             "serverTime": now_ms(),
         })
+    }
+
+    pub(super) fn notify_watch(&self) {
+        let (lock, cv) = &self.watch_cv;
+        if let Ok(mut g) = lock.lock() {
+            *g = g.wrapping_add(1);
+            cv.notify_all();
+        }
     }
 
 }

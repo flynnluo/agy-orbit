@@ -170,8 +170,12 @@ pub fn default_settings_from_env() -> Value {
         "lowCcuWarnThreshold": 10.0,
         "lowCcuAutoStopEnabled": false,
         "lowCcuAutoStopThreshold": 2.0,
+        "defaultWebUrl": "",
+        "downloadDir": "~/Downloads",
         "queueBuilder": {
             "mode": "fallback",
+            "pollIntervalSec": 45,
+            "maxWaitMin": 60,
             "candidates": [
                 { "gpu": "A100", "highMem": true },
                 { "gpu": "L4" },
@@ -230,6 +234,19 @@ pub fn normalize_settings_patch(current: &Value, patch: &Map<String, Value>) -> 
         let v = clamp_num(patch.get("lowCcuAutoStopThreshold"), 0.0, 10_000.0, fb);
         nxt.insert("lowCcuAutoStopThreshold".to_owned(), json!(v));
     }
+    if let Some(raw_url) = patch.get("defaultWebUrl").and_then(Value::as_str) {
+        let trimmed: String = raw_url.trim().chars().take(512).collect();
+        if trimmed.is_empty() || trimmed.starts_with("https://") || trimmed.starts_with("http://") {
+            nxt.insert("defaultWebUrl".to_owned(), json!(trimmed));
+        }
+    }
+    if let Some(raw_dl) = patch.get("downloadDir").and_then(Value::as_str) {
+        let trimmed: String = raw_dl.trim().chars().take(256).collect();
+        nxt.insert(
+            "downloadDir".to_owned(),
+            json!(if trimmed.is_empty() { "~/Downloads" } else { &trimmed }),
+        );
+    }
     if let Some(qb) = patch.get("queueBuilder").and_then(Value::as_object) {
         let mode = if qb.get("mode").and_then(Value::as_str) == Some("queue") {
             "queue"
@@ -244,7 +261,15 @@ pub fn normalize_settings_patch(current: &Value, patch: &Map<String, Value>) -> 
                 json!({ "gpu": "T4" }),
             ];
         }
-        nxt.insert("queueBuilder".to_owned(), json!({ "mode": mode, "candidates": cands }));
+        let prev_qb = current.get("queueBuilder").and_then(Value::as_object);
+        let fb_poll = prev_qb.and_then(|o| o.get("pollIntervalSec")).and_then(Value::as_f64).unwrap_or(45.0);
+        let fb_wait = prev_qb.and_then(|o| o.get("maxWaitMin")).and_then(Value::as_f64).unwrap_or(60.0);
+        let poll_s = clamp_num(qb.get("pollIntervalSec"), 10.0, 300.0, fb_poll).round() as i64;
+        let max_w = clamp_num(qb.get("maxWaitMin"), 1.0, 360.0, fb_wait).round() as i64;
+        nxt.insert(
+            "queueBuilder".to_owned(),
+            json!({ "mode": mode, "pollIntervalSec": poll_s, "maxWaitMin": max_w, "candidates": cands }),
+        );
     }
     Value::Object(nxt)
 }
@@ -346,6 +371,12 @@ pub fn normalize_profile(raw: &Map<String, Value>) -> Result<Value, String> {
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned);
+    let web_url = raw
+        .get("webUrl")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|s| s.starts_with("https://") || s.starts_with("http://"))
+        .map(|s| s.chars().take(512).collect::<String>());
     let env_vars = normalize_env_map(raw.get("envVars")).unwrap_or_default();
     let desc: String = raw
         .get("description")
@@ -370,6 +401,7 @@ pub fn normalize_profile(raw: &Map<String, Value>) -> Result<Value, String> {
         "maxWaitMin": clamp_num(raw.get("maxWaitMin"), 1.0, 360.0, 60.0).round() as i64,
         "keepAlive": keep_alive,
         "startupScript": startup_script,
+        "webUrl": web_url,
         "args": args,
         "envVars": env_vars,
         "uploads": uploads,

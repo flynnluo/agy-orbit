@@ -60,8 +60,19 @@ export interface DiskMetrics {
   freeGb: number;
 }
 
+export interface CpuMetrics {
+  cores?: number | null;
+}
+
+export interface TpuMetrics {
+  name: string;
+  devices: number;
+}
+
 export interface VmMetrics {
   gpu: GpuMetrics | null;
+  tpu?: TpuMetrics | null;
+  cpu?: CpuMetrics | null;
   ram: RamMetrics | null;
   disk: DiskMetrics | null;
   loadAvg: number[] | null;
@@ -234,6 +245,7 @@ export interface SlideProfile {
     stopOnExpire: boolean;
   };
   startupScript: string | null;
+  webUrl?: string | null;
   args: string[];
   envVars: Record<string, string>;
   uploads: JobUploadSpec[];
@@ -261,6 +273,7 @@ export interface NotebookCell {
   metadata: Record<string, unknown>;
   collapsed?: boolean;
   executionCount?: number | null;
+  lastDurationMs?: number | null;
   outputs?: ExecOutputEntry[];
 }
 
@@ -381,10 +394,30 @@ export interface MonitorSettings {
   lowCcuWarnThreshold: number;
   lowCcuAutoStopEnabled: boolean;
   lowCcuAutoStopThreshold: number;
+  defaultWebUrl?: string;
+  downloadDir?: string;
   queueBuilder?: {
     mode: QueueMode;
+    pollIntervalSec?: number;
+    maxWaitMin?: number;
     candidates: AcceleratorCandidate[];
   };
+}
+
+export interface WebWatchState {
+  id: string;
+  status: "idle" | "watching" | "adopted" | "expired" | "cancelled";
+  active: boolean;
+  startedAt?: number;
+  expiresAt?: number;
+  timeoutSec?: number;
+  preferredName?: string | null;
+  profileId?: string | null;
+  profileName?: string | null;
+  webUrl?: string;
+  adoptedSession?: SessionInfo | null;
+  error?: string | null;
+  updatedAt?: number;
 }
 
 export interface AlertNotice {
@@ -399,6 +432,7 @@ export type ServerEventType =
   | "overview_updated"
   | "session_updated"
   | "session_removed"
+  | "session_renamed"
   | "usage_updated"
   | "probe_updated"
   | "keepalive_updated"
@@ -407,6 +441,7 @@ export type ServerEventType =
   | "profile_updated"
   | "settings_updated"
   | "diagnostics_updated"
+  | "web_watch_updated"
   | "console_item"
   | "console_output"
   | "alert";
@@ -437,6 +472,7 @@ export interface OverviewPayload {
   settings: MonitorSettings;
   diagnostics: DiagnosticsSnapshot | null;
   alerts: AlertNotice[];
+  webWatch?: WebWatchState | null;
   serverTime: number;
 }
 

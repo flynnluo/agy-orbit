@@ -1,5 +1,5 @@
 import { Button, SegmentedTabs } from "../kit";
-import { useState } from "preact/hooks";
+import { useRef, useState } from "preact/hooks";
 import { openLink } from "../bridge";
 import {
   buildCatalogEntries,
@@ -16,11 +16,12 @@ import {
   type HwFilter,
 } from "../format";
 import {
-  ArrowDownIcon,
-  ArrowUpIcon,
   ChevronIcon,
   CloseIcon,
+  EditIcon,
   ExternalIcon,
+  FlatCheckbox,
+  GripIcon,
   PlusIcon,
   RefreshIcon,
 } from "../icons";
@@ -82,23 +83,36 @@ export function LaunchPanel() {
   const ov = overviewSig.value;
   const activeQueues = (ov?.queues || []).filter(isActiveQueue);
   const finishedQueues = (ov?.queues || []).filter((q) => !isActiveQueue(q)).slice(0, 6);
+  const allJobs = ov?.jobs || [];
+  const activeJobs = allJobs.filter((j) => !["completed", "failed", "cancelled"].includes(j.status));
+  const finishedJobs = allJobs.filter((j) => ["completed", "failed", "cancelled"].includes(j.status)).slice(0, 8);
   const orphans = ov?.orphans || [];
+  const watch = ov?.webWatch;
+  const defaultWebUrl = ov?.settings.defaultWebUrl?.trim() || "https://colab.research.google.com/";
 
   const [hwFilter, setHwFilter] = useState<HwFilter>("all");
   const [showIneligible, setShowIneligible] = useState(false);
   const [showJobForm, setShowJobForm] = useState(false);
+  const [showJobHistory, setShowJobHistory] = useState(false);
   const [showProfileForm, setShowProfileForm] = useState(false);
   const [showHistory, setShowHistory] = useState(false);
   const [showCliQueue, setShowCliQueue] = useState(activeQueues.length > 0);
+  const [webName, setWebName] = useState("");
 
+  const [editingProfId, setEditingProfId] = useState<string | null>(null);
   const [profName, setProfName] = useState("");
   const [profDesc, setProfDesc] = useState("");
   const [profScript, setProfScript] = useState("");
+  const [profWebUrl, setProfWebUrl] = useState("");
   const [profKa, setProfKa] = useState(false);
 
   const [jobScript, setJobScript] = useState("");
   const [jobArgs, setJobArgs] = useState("");
   const [jobKeep, setJobKeep] = useState(false);
+
+  const [dragIdx, setDragIdx] = useState<number | null>(null);
+  const dragIdxRef = useRef<number | null>(null);
+  const queueListRef = useRef<HTMLDivElement>(null);
 
   const cands = qCandidatesSig.value;
   const catalog = buildCatalogEntries(ov);
@@ -138,22 +152,72 @@ export function LaunchPanel() {
     }
   };
 
-  const moveCand = (idx: number, delta: number) => {
-    const tgt = idx + delta;
-    if (tgt < 0 || tgt >= cands.length) return;
-    const next = [...cands];
-    const [it] = next.splice(idx, 1);
-    next.splice(tgt, 0, it);
-    qCandidatesSig.value = next;
-  };
-
   const toggleHm = (idx: number) => {
     qCandidatesSig.value = cands.map((c, i) => (i === idx ? { ...c, highMem: !c.highMem } : c));
   };
 
+  const onCandPointerDown = (idx: number, e: PointerEvent) => {
+    if (e.button !== 0 || cands.length < 2) return;
+    e.preventDefault();
+    const target = e.currentTarget as HTMLElement;
+    target.setPointerCapture?.(e.pointerId);
+    dragIdxRef.current = idx;
+    setDragIdx(idx);
+
+    const onMove = (mv: PointerEvent) => {
+      const from = dragIdxRef.current;
+      const container = queueListRef.current;
+      if (from === null || !container) return;
+      const rows = Array.from(container.querySelectorAll<HTMLElement>(".hw-row.pinned"));
+      let over = from;
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i].getBoundingClientRect();
+        if (mv.clientY >= r.top && mv.clientY <= r.bottom) {
+          over = i;
+          break;
+        }
+      }
+      if (over !== from) {
+        const next = [...qCandidatesSig.value];
+        const [item] = next.splice(from, 1);
+        next.splice(over, 0, item);
+        qCandidatesSig.value = next;
+        dragIdxRef.current = over;
+        setDragIdx(over);
+      }
+    };
+    const cleanup = () => {
+      dragIdxRef.current = null;
+      setDragIdx(null);
+      window.removeEventListener("pointermove", onMove);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+    };
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
+  };
+
+  const openWebAndWatch = async (url: string, opts?: { name?: string; profile?: string }) => {
+    await openLink(url);
+    try {
+      await callUiAction("web_watch_start", {
+        ...(opts?.name?.trim() ? { name: opts.name.trim() } : {}),
+        ...(opts?.profile ? { profile: opts.profile } : {}),
+        timeoutSec: 180,
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
   const adoptOrphan = async (endpoint: string) => {
     try {
-      await callUiAction("adopt_orphan", { endpoint });
+      await callUiAction("adopt_orphan", {
+        endpoint,
+        ...(webName.trim() ? { name: webName.trim() } : {}),
+      });
+      setWebName("");
       showToast(`Adopted ${endpoint.slice(0, 12)}…`);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
@@ -180,6 +244,30 @@ export function LaunchPanel() {
     }
   };
 
+  const resetProfileForm = () => {
+    setEditingProfId(null);
+    setProfName("");
+    setProfDesc("");
+    setProfScript("");
+    setProfWebUrl("");
+    setProfKa(false);
+    setShowProfileForm(false);
+  };
+
+  const editProfile = (p: SlideProfile) => {
+    setEditingProfId(p.id);
+    setProfName(p.name);
+    setProfDesc(p.description || "");
+    setProfScript(p.startupScript || "");
+    setProfWebUrl(p.webUrl || "");
+    setProfKa(Boolean(p.keepAlive?.enabled));
+    qCandidatesSig.value = p.candidates;
+    qModeSig.value = p.mode;
+    qPollSecSig.value = p.pollIntervalSec;
+    qMaxWaitMinSig.value = p.maxWaitMin;
+    setShowProfileForm(true);
+  };
+
   const saveCurrentProfile = async () => {
     if (!profName.trim()) {
       showToast("Profile name is required.");
@@ -187,6 +275,7 @@ export function LaunchPanel() {
     }
     try {
       await upsertProfile({
+        ...(editingProfId ? { id: editingProfId } : {}),
         name: profName.trim(),
         description: profDesc.trim(),
         candidates: cands,
@@ -194,6 +283,7 @@ export function LaunchPanel() {
         pollIntervalSec: qPollSecSig.value,
         maxWaitMin: qMaxWaitMinSig.value,
         startupScript: profScript.trim() || null,
+        webUrl: profWebUrl.trim() || null,
         keepAlive: {
           enabled: profKa,
           mode: ov?.settings.defaultKeepAliveMode || "kernel",
@@ -202,10 +292,7 @@ export function LaunchPanel() {
           stopOnExpire: false,
         },
       });
-      setProfName("");
-      setProfDesc("");
-      setProfScript("");
-      setShowProfileForm(false);
+      resetProfileForm();
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
@@ -305,7 +392,6 @@ export function LaunchPanel() {
     );
   };
 
-  const activeJobs = (ov?.jobs || []).filter((j) => !["completed", "failed", "cancelled"].includes(j.status));
   const profiles = ov?.profiles || [];
   const cliOpen = showCliQueue;
 
@@ -313,22 +399,49 @@ export function LaunchPanel() {
     <div class="panel-body">
       <section class="card">
         <div class="card-head">
-          <span>Web Launch &amp; Adopt</span>
-          <span class="code-tag tone-ok">Recommended</span>
+          <span>Web Launch &amp; Watch</span>
+          <span class="code-tag tone-ok">Priority</span>
         </div>
         <div class="muted-note">
-          Colab CLI currently has lower GPU priority than the browser. Allocate on Colab Web, then sync &amp; adopt here.
+          Opens Colab Web and watches for 3 min to auto-adopt the new runtime with zero CLI 429 risk.
+        </div>
+        <div class="builder-row">
+          <input
+            class="input xs grow"
+            placeholder="Session name (auto: web-<hw>-1)"
+            value={webName}
+            onInput={(e) => setWebName((e.target as HTMLInputElement).value)}
+          />
         </div>
         <div class="launch-actions">
-          <Button variant="primary" size="sm" class="launch-web-btn" onClick={() => void openLink("https://colab.research.google.com/")}>
+          <Button
+            variant="primary"
+            size="sm"
+            class="launch-web-btn"
+            onClick={() => void openWebAndWatch(defaultWebUrl, { name: webName })}
+          >
             <span>Open Colab Web</span>
             <ExternalIcon size={12} />
           </Button>
           <Button variant="subtle" size="sm" class="launch-sync-btn" aria-busy={refreshingSig.value} onClick={() => void loadOverview(true, true)}>
-            <RefreshIcon size={12} class={refreshingSig.value ? "orbit-spin-smooth" : undefined} />
+            <RefreshIcon size={14} class={refreshingSig.value ? "orbit-spin-smooth" : undefined} />
             <span>Sync</span>
           </Button>
         </div>
+
+        {watch?.active && (
+          <div class="watch-banner">
+            <span class="row-gap" style={{ minWidth: 0 }}>
+              <span class="led busy" />
+              <span class="watch-txt">
+                Watching{watch.preferredName ? ` '${watch.preferredName}'` : ""}{watch.expiresAt ? ` · ${fmtCountdown(watch.expiresAt, nowTickSig.value)}` : ""}
+              </span>
+            </span>
+            <Button variant="ghost" size="xs" tone="danger" onClick={() => void callUiAction("web_watch_stop")}>
+              Stop
+            </Button>
+          </div>
+        )}
 
         {orphans.length > 0 ? (
           <div class="hw-list">
@@ -344,9 +457,9 @@ export function LaunchPanel() {
               </div>
             ))}
           </div>
-        ) : (
+        ) : !watch?.active ? (
           <div class="muted-note">No unassigned browser runtimes detected yet.</div>
-        )}
+        ) : null}
       </section>
 
       <section class="card">
@@ -357,7 +470,7 @@ export function LaunchPanel() {
               <span>Close</span>
             ) : (
               <>
-                <PlusIcon size={11} />
+                <PlusIcon size={12} />
                 <span>New Job</span>
               </>
             )}
@@ -368,16 +481,15 @@ export function LaunchPanel() {
             <input class="input xs" placeholder="Local .py or .ipynb path" value={jobScript} onInput={(e) => setJobScript((e.target as HTMLInputElement).value)} />
             <input class="input xs" placeholder="Script args (optional)" value={jobArgs} onInput={(e) => setJobArgs((e.target as HTMLInputElement).value)} />
             <div class="row-between">
-              <label class="check-lbl">
-                <input type="checkbox" checked={jobKeep} onChange={(e) => setJobKeep((e.target as HTMLInputElement).checked)} />
+              <FlatCheckbox checked={jobKeep} onChange={setJobKeep}>
                 Keep VM after finish
-              </label>
-              <Button variant="primary" size="sm" onClick={() => void submitJob()}>Run Headless</Button>
+              </FlatCheckbox>
+              <Button variant="primary" size="sm" class="cfg-btn" onClick={() => void submitJob()}>Run Headless</Button>
             </div>
           </div>
         )}
         {activeJobs.length === 0 && !showJobForm && (
-          <div class="muted-note">No running batch jobs.</div>
+          <div class="muted-note compact-empty">No running batch jobs.</div>
         )}
         {activeJobs.map((j) => (
           <div key={j.jobId} class="job-card">
@@ -388,17 +500,48 @@ export function LaunchPanel() {
             <JobPipeline job={j} />
           </div>
         ))}
+        {finishedJobs.length > 0 && (
+          <div class="hist-section">
+            <button class="inelig-disclosure" onClick={() => setShowJobHistory(!showJobHistory)} aria-expanded={showJobHistory}>
+              <span>Recent Jobs ({finishedJobs.length})</span>
+              <span class="cfg-chev" aria-hidden="true">
+                <ChevronIcon size={12} dir={showJobHistory ? "down" : "right"} />
+              </span>
+            </button>
+            {showJobHistory && finishedJobs.map((j) => (
+              <div key={j.jobId} class="hist-row">
+                <div class="hist-top">
+                  <span class="hist-title">
+                    <b>{j.scriptPath.split("/").pop() || j.jobId}</b>
+                    <span class={`code-tag tone-${j.status === "completed" ? "ok" : j.status === "cancelled" ? "muted" : "err"}`}>
+                      {j.status}{typeof j.exitCode === "number" ? ` · ${j.exitCode}` : ""}
+                    </span>
+                  </span>
+                  {j.downloadedFiles?.length > 0 && (
+                    <span class="code-tag tone-info">{j.downloadedFiles.length} file(s)</span>
+                  )}
+                </div>
+                {j.error && <div class="muted-note err-text">{j.error}</div>}
+              </div>
+            ))}
+          </div>
+        )}
       </section>
 
       <section class="card">
         <div class="card-head">
           <span>Profiles · <span class="tabular">{profiles.length}</span></span>
-          <Button variant="subtle" size="xs" class="card-head-btn" onClick={() => setShowProfileForm(!showProfileForm)}>
+          <Button
+            variant="subtle"
+            size="xs"
+            class="card-head-btn"
+            onClick={() => (showProfileForm ? resetProfileForm() : setShowProfileForm(true))}
+          >
             {showProfileForm ? (
               <span>Close</span>
             ) : (
               <>
-                <PlusIcon size={11} />
+                <PlusIcon size={12} />
                 <span>Save Current</span>
               </>
             )}
@@ -409,12 +552,14 @@ export function LaunchPanel() {
             <input class="input xs" placeholder="Profile name (e.g. train-a100)" value={profName} onInput={(e) => setProfName((e.target as HTMLInputElement).value)} />
             <input class="input xs" placeholder="Description (optional)" value={profDesc} onInput={(e) => setProfDesc((e.target as HTMLInputElement).value)} />
             <input class="input xs" placeholder="Startup .py/.ipynb path (optional)" value={profScript} onInput={(e) => setProfScript((e.target as HTMLInputElement).value)} />
+            <input class="input xs" placeholder="Colab Web template URL (optional)" value={profWebUrl} onInput={(e) => setProfWebUrl((e.target as HTMLInputElement).value)} />
             <div class="row-between">
-              <label class="check-lbl">
-                <input type="checkbox" checked={profKa} onChange={(e) => setProfKa((e.target as HTMLInputElement).checked)} />
-                Enable Keep-Alive on alloc
-              </label>
-              <Button variant="primary" size="sm" onClick={() => void saveCurrentProfile()}>Save Profile</Button>
+              <FlatCheckbox checked={profKa} onChange={setProfKa}>
+                Awake ON on alloc
+              </FlatCheckbox>
+              <Button variant="primary" size="sm" class="cfg-btn" onClick={() => void saveCurrentProfile()}>
+                {editingProfId ? "Update" : "Save Profile"}
+              </Button>
             </div>
           </div>
         )}
@@ -427,16 +572,42 @@ export function LaunchPanel() {
                   <span class="p-chain">{p.candidates.map(displayCandidateLabel).join(" → ")} · {p.mode}</span>
                 </button>
                 <div class="row-gap">
-                  <Button variant="primary" size="xs" onClick={() => void launchProfile(p)}>Run</Button>
-                  <Button variant="ghost" iconOnly size="xs" tone="danger" class="cell-icon-btn" onClick={() => void deleteProfile(p.id)} title="Delete profile" aria-label={`Delete profile ${p.name}`}>
+                  {p.webUrl && (
+                    <Button
+                      variant="subtle"
+                      size="xs"
+                      class="nb-save-btn"
+                      title="Open profile template URL and auto-watch"
+                      onClick={() => void openWebAndWatch(p.webUrl!, { name: webName, profile: p.id })}
+                    >
+                      Web
+                    </Button>
+                  )}
+                  <Button variant="primary" size="xs" class="nb-save-btn" onClick={() => void launchProfile(p)}>Run</Button>
+                  <button
+                    type="button"
+                    class="icon-act-btn"
+                    onClick={() => editProfile(p)}
+                    title="Edit profile"
+                    aria-label={`Edit profile ${p.name}`}
+                  >
+                    <EditIcon size={12} />
+                  </button>
+                  <button
+                    type="button"
+                    class="icon-act-btn icon-act-del"
+                    onClick={() => void deleteProfile(p.id)}
+                    title="Delete profile"
+                    aria-label={`Delete profile ${p.name}`}
+                  >
                     <CloseIcon size={12} />
-                  </Button>
+                  </button>
                 </div>
               </div>
             ))}
           </div>
         ) : !showProfileForm ? (
-          <div class="muted-note">No saved profiles yet.</div>
+          <div class="muted-note compact-empty">No saved profiles yet.</div>
         ) : null}
       </section>
 
@@ -448,7 +619,7 @@ export function LaunchPanel() {
             {activeQueues.length > 0 && <span class="pill-count">{activeQueues.length}</span>}
           </span>
           <span class="cfg-chev" aria-hidden="true">
-            <ChevronIcon size={11} dir={cliOpen ? "down" : "right"} />
+            <ChevronIcon size={12} dir={cliOpen ? "down" : "right"} />
           </span>
         </button>
 
@@ -456,32 +627,72 @@ export function LaunchPanel() {
           <div class="cli-queue-body">
             {activeQueues.length > 0 && activeQueues.map(renderActiveStrip)}
 
-            <div class="builder-row">
+            <div class="builder-stack">
               <input
-                class="input xs grow"
+                class="input xs"
                 placeholder="Session name (auto if empty)"
                 value={qNameSig.value}
                 onInput={(e) => (qNameSig.value = (e.target as HTMLInputElement).value)}
               />
-              <SegmentedTabs
-                options={MODE_OPTIONS}
-                value={qModeSig.value}
-                ariaLabel="Allocation mode"
-                class="cs-mode-tabs"
-                onChange={(m) => (qModeSig.value = m)}
-              />
-              <Button variant="primary" size="sm" class="cs-alloc-btn" onClick={() => void submitQueue()}>Allocate</Button>
+              <div class="row-between">
+                <SegmentedTabs
+                  options={MODE_OPTIONS}
+                  value={qModeSig.value}
+                  ariaLabel="Allocation mode"
+                  class="cs-mode-tabs"
+                  onChange={(m) => (qModeSig.value = m)}
+                />
+                <Button variant="primary" size="sm" class="cs-alloc-btn" onClick={() => void submitQueue()}>Allocate</Button>
+              </div>
+              {qModeSig.value === "queue" && (
+                <div class="field-row q-timing-row">
+                  <label class="muted xs-txt">Poll</label>
+                  <input
+                    type="number"
+                    class="input xs num"
+                    min={10}
+                    max={300}
+                    value={qPollSecSig.value}
+                    onChange={(e) => {
+                      const v = Number((e.target as HTMLInputElement).value);
+                      if (Number.isFinite(v)) qPollSecSig.value = Math.min(300, Math.max(10, Math.round(v)));
+                    }}
+                  />
+                  <span class="muted xs-txt">s</span>
+                  <label class="muted xs-txt" style={{ marginLeft: "6px" }}>Max wait</label>
+                  <input
+                    type="number"
+                    class="input xs num"
+                    min={1}
+                    max={360}
+                    value={qMaxWaitMinSig.value}
+                    onChange={(e) => {
+                      const v = Number((e.target as HTMLInputElement).value);
+                      if (Number.isFinite(v)) qMaxWaitMinSig.value = Math.min(360, Math.max(1, Math.round(v)));
+                    }}
+                  />
+                  <span class="muted xs-txt">m</span>
+                </div>
+              )}
             </div>
 
             <div class="hw-section-lbl">QUEUE · {cands.length}</div>
-            <div class="hw-list">
-              {cands.length === 0 && <div class="muted-note">Click any hardware below to add it.</div>}
+            <div ref={queueListRef} class="hw-list">
+              {cands.length === 0 && <div class="muted-note hw-empty">Click any hardware below to add it.</div>}
               {cands.map((c, idx) => {
                 const key = candidateKey(c);
                 const inelig = isCandidateIneligible(c, ov);
                 const canHm = !HIGH_MEM_ONLY.has((c.tpu || c.gpu || "CPU").toUpperCase());
                 return (
-                  <div key={key} class={`hw-row pinned ${inelig ? "inelig" : ""}`}>
+                  <div key={key} class={`hw-row pinned ${inelig ? "inelig" : ""} ${dragIdx === idx ? "is-dragging" : ""}`}>
+                    <span
+                      class="drag-handle"
+                      onPointerDown={(e) => onCandPointerDown(idx, e as unknown as PointerEvent)}
+                      title="Drag to reorder"
+                      aria-label="Drag to reorder"
+                    >
+                      <GripIcon size={12} />
+                    </span>
                     <span class={`led ${ledClass(key)}`} />
                     <span class="hw-name">{displayCandidateLabel(c)}</span>
                     {liveCountByKey.has(key) && <span class="code-tag tone-ok">LIVE</span>}
@@ -503,15 +714,15 @@ export function LaunchPanel() {
                           HM
                         </button>
                       )}
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === 0} onClick={() => moveCand(idx, -1)} aria-label="Move up">
-                        <ArrowUpIcon size={12} />
-                      </Button>
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === cands.length - 1} onClick={() => moveCand(idx, 1)} aria-label="Move down">
-                        <ArrowDownIcon size={12} />
-                      </Button>
-                      <Button variant="ghost" iconOnly size="xs" tone="danger" class="cell-icon-btn" onClick={() => toggleCand(candidateKind(c), c.tpu || c.gpu || "CPU")} aria-label="Remove candidate">
+                      <button
+                        type="button"
+                        class="icon-act-btn icon-act-del"
+                        onClick={() => toggleCand(candidateKind(c), c.tpu || c.gpu || "CPU")}
+                        title="Remove candidate"
+                        aria-label="Remove candidate"
+                      >
                         <CloseIcon size={12} />
-                      </Button>
+                      </button>
                     </div>
                   </div>
                 );
@@ -538,7 +749,7 @@ export function LaunchPanel() {
                   <button class="inelig-disclosure" onClick={() => setShowIneligible(!showIneligible)} aria-expanded={showIneligible}>
                     <span>Ineligible ({availIneligible.length})</span>
                     <span class="cfg-chev" aria-hidden="true">
-                      <ChevronIcon size={11} dir={showIneligible ? "down" : "right"} />
+                      <ChevronIcon size={12} dir={showIneligible ? "down" : "right"} />
                     </span>
                   </button>
                   {showIneligible && availIneligible.map(renderAvailRow)}
@@ -551,7 +762,7 @@ export function LaunchPanel() {
                 <button class="inelig-disclosure" onClick={() => setShowHistory(!showHistory)} aria-expanded={showHistory}>
                   <span>Recent CLI History ({finishedQueues.length})</span>
                   <span class="cfg-chev" aria-hidden="true">
-                    <ChevronIcon size={11} dir={showHistory ? "down" : "right"} />
+                    <ChevronIcon size={12} dir={showHistory ? "down" : "right"} />
                   </span>
                 </button>
                 {showHistory && finishedQueues.map((q) => (
@@ -562,7 +773,10 @@ export function LaunchPanel() {
                         <span class={`code-tag tone-${q.status === "succeeded" ? "ok" : q.status === "cancelled" ? "muted" : "err"}`}>{q.status}</span>
                       </span>
                       {q.allocatedSession && (ov?.sessions || []).some((s) => s.name === q.allocatedSession?.name) && (
-                        <Button variant="ghost" size="xs" onClick={() => selectSession(q.allocatedSession!.name)}>Open →</Button>
+                        <Button variant="ghost" size="xs" class="nb-save-btn" onClick={() => selectSession(q.allocatedSession!.name)}>
+                          <span>Open</span>
+                          <ChevronIcon size={12} dir="right" />
+                        </Button>
                       )}
                     </div>
                     {q.candidates.some((c) => c.attempts > 0 || c.status !== "pending") && (

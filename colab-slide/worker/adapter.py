@@ -407,15 +407,22 @@ class ColabAdapter:
                 return cur
         return s
 
+    def _auto_web_name(self, accelerator: str) -> str:
+        hw_slug = re.sub(r"[^a-z0-9]+", "", _hw_label(accelerator).lower()) or "vm"
+        existing = set(self.list_sessions_local().keys())
+        n = 1
+        while f"web-{hw_slug}-{n}" in existing:
+            n += 1
+        return f"web-{hw_slug}-{n}"
+
     def adopt_orphan(self, endpoint: str, name: Optional[str] = None) -> Dict[str, Any]:
         client = self._get_client()
         assignments = client.list_assignments()
         target = next((a for a in assignments if a.endpoint == endpoint), None)
         if target is None:
             return {"ok": False, "error": f"Server assignment '{endpoint}' not found."}
-        chosen_name = (name if name is not None else f"adopted-{uuid.uuid4().hex[:6]}").strip()
-        if not chosen_name:
-            chosen_name = f"adopted-{uuid.uuid4().hex[:6]}"
+        requested = name.strip() if isinstance(name, str) else ""
+        chosen_name = requested[:48] if requested else self._auto_web_name(target.accelerator.value)
         s = SessionState(
             name=chosen_name,
             token=target.runtime_proxy_info.token,
@@ -439,6 +446,29 @@ class ColabAdapter:
             },
         )
         return {"ok": True, "session": self._serialize_session(s)}
+
+    def rename_session(self, old_name: str, new_name: str) -> Dict[str, Any]:
+        old = (old_name or "").strip()
+        nxt = (new_name or "").strip()[:48]
+        if not old or not nxt:
+            return {"ok": False, "error": "Both old and new session names are required."}
+        with self._lock:
+            cur = self._store.get(old)
+            if cur is None:
+                return {"ok": False, "error": f"Session '{old}' not found locally."}
+            if old == nxt:
+                return {"ok": True, "oldName": old, "session": self._serialize_session(cur)}
+            if self._store.get(nxt) is not None:
+                return {"ok": False, "error": f"Session '{nxt}' already exists."}
+            self._store.remove(old)
+            cur.name = nxt
+            self._store.add(cur)
+        self._history.log_event(
+            nxt,
+            "session_renamed",
+            {"from": old, "to": nxt, "endpoint": cur.endpoint},
+        )
+        return {"ok": True, "oldName": old, "session": self._serialize_session(cur)}
 
     def _resolve_candidate(
         self,

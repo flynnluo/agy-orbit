@@ -182,6 +182,352 @@ impl RuntimeEngine {
         res
     }
 
+    pub fn adopt_orphan_with_profile(
+        self: &Arc<Self>,
+        endpoint: &str,
+        name: Option<&str>,
+        profile: Option<&Value>,
+    ) -> Value {
+        let res = self.adopt_orphan(endpoint, name);
+        if res.get("ok").and_then(Value::as_bool) == Some(true) {
+            if let Some(sess) = res.get("session").filter(|v| v.is_object()) {
+                let sname = sess.get("name").and_then(Value::as_str).unwrap_or("").to_owned();
+                if !sname.is_empty() {
+                    if let Some(prof) = profile {
+                        if let Some(ka) = prof.get("keepAlive").and_then(Value::as_object) {
+                            if let Some(en) = ka.get("enabled").and_then(Value::as_bool) {
+                                self.keep_alive.configure(
+                                    &sname,
+                                    en,
+                                    ka.get("mode").and_then(Value::as_str),
+                                    ka.get("intervalMin").and_then(Value::as_i64),
+                                    ka.get("maxHours").and_then(Value::as_f64),
+                                    ka.get("stopOnExpire").and_then(Value::as_bool),
+                                );
+                            }
+                        }
+                        if let Some(startup) = prof.get("startupScript").and_then(Value::as_str) {
+                            let sp = abs_expand_path(startup);
+                            if sp.is_file() {
+                                let me = Arc::clone(self);
+                                let sp_s = sp.to_string_lossy().into_owned();
+                                let args: Option<Vec<String>> = prof
+                                    .get("args")
+                                    .and_then(Value::as_array)
+                                    .map(|a| a.iter().filter_map(Value::as_str).map(str::to_owned).collect())
+                                    .filter(|v: &Vec<String>| !v.is_empty());
+                                let env = crate::types::normalize_env_map(prof.get("envVars"));
+                                let sn = sname.clone();
+                                thread::spawn(move || {
+                                    let rid = short_id("init", 6);
+                                    let _ = me.execute_run(&sn, Some(&rid), None, Some(&sp_s), None, args, env, "job", None, true, true, None);
+                                });
+                            }
+                        }
+                    }
+                    let me_pr = Arc::clone(self);
+                    thread::spawn(move || {
+                        thread::sleep(std::time::Duration::from_millis(1500));
+                        if me_pr.is_session_alive(&sname) {
+                            let _ = me_pr.probe_session(&sname);
+                        }
+                    });
+                }
+            }
+        }
+        res
+    }
+
+    pub fn rename_session(&self, old_name: &str, new_name: &str) -> Value {
+        let old = old_name.trim();
+        let nxt = new_name.trim();
+        if old.is_empty() || nxt.is_empty() {
+            return json!({ "ok": false, "error": "Both old and new session names are required." });
+        }
+        let res = self.backend.rename_session(old, nxt);
+        if res.get("ok").and_then(Value::as_bool) != Some(true) {
+            return res;
+        }
+        let actual_new = res
+            .get("session")
+            .and_then(|s| s.get("name"))
+            .and_then(Value::as_str)
+            .unwrap_or(nxt)
+            .to_owned();
+        if old == actual_new {
+            return res;
+        }
+        let (enriched, save_bindings) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            st.sync_epoch += 1;
+            let mut sess = st
+                .sessions
+                .remove(old)
+                .unwrap_or_else(|| res.get("session").cloned().unwrap_or_else(|| json!({})));
+            if let Some(obj) = sess.as_object_mut() {
+                obj.insert("name".to_owned(), json!(actual_new));
+            }
+            if let Some(probe) = st.probes.remove(old) {
+                st.probes.insert(actual_new.clone(), probe);
+            }
+            let save_b = st.bindings.remove(old).map(|b| {
+                st.bindings.insert(actual_new.clone(), b);
+                st.bindings.clone()
+            });
+            let enriched = self.enrich_session_locked(&st, &sess);
+            st.sessions.insert(actual_new.clone(), enriched.clone());
+            (enriched, save_b)
+        };
+        if let Some(all_b) = save_bindings {
+            self.store.save_bindings(&all_b);
+        }
+        self.keep_alive.rename_session(old, &actual_new);
+        self.bus.rename_session(old, &actual_new);
+        let final_sess = self
+            .state
+            .lock()
+            .ok()
+            .map(|st| self.enrich_session_locked(&st, &enriched))
+            .unwrap_or(enriched);
+        self.bus.emit(
+            "session_renamed",
+            json!({ "oldName": old, "newName": actual_new, "session": final_sess }),
+        );
+        self.store.append_log("info", "session", &format!("Renamed '{old}' -> '{actual_new}'"));
+        json!({ "ok": true, "oldName": old, "newName": actual_new, "session": final_sess })
+    }
+
+    pub fn start_web_watch(
+        self: &Arc<Self>,
+        name: Option<&str>,
+        profile_ref: Option<&str>,
+        timeout_sec: Option<u64>,
+    ) -> Value {
+        let cancel_flag = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let prof = self.resolve_profile(profile_ref);
+        let dur_sec = timeout_sec.unwrap_or(180).clamp(15, 900);
+        let now = now_ms();
+        let expires_at = now.saturating_add(dur_sec.saturating_mul(1000));
+        let pref_name = name
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned);
+        let watch_id = short_id("watch", 6);
+
+        let (known_eps, web_url) = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(prev_flag) = st.watch_cancel.take() {
+                prev_flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            let mut known: HashSet<String> = HashSet::new();
+            for s in st.sessions.values() {
+                if let Some(ep) = s.get("endpoint").and_then(Value::as_str) {
+                    known.insert(ep.to_owned());
+                }
+            }
+            for o in &st.orphans {
+                if let Some(ep) = o.get("endpoint").and_then(Value::as_str) {
+                    known.insert(ep.to_owned());
+                }
+            }
+            let prof_url = prof
+                .as_ref()
+                .and_then(|p| p.get("webUrl"))
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned);
+            let default_url = st
+                .settings
+                .get("defaultWebUrl")
+                .and_then(Value::as_str)
+                .filter(|s| !s.trim().is_empty())
+                .map(str::to_owned);
+            let url = prof_url
+                .or(default_url)
+                .unwrap_or_else(|| "https://colab.research.google.com/".to_owned());
+            let watch_val = json!({
+                "id": watch_id,
+                "status": "watching",
+                "active": true,
+                "startedAt": now,
+                "expiresAt": expires_at,
+                "timeoutSec": dur_sec,
+                "preferredName": pref_name,
+                "profileId": prof.as_ref().and_then(|p| p.get("id")).cloned().unwrap_or(Value::Null),
+                "profileName": prof.as_ref().and_then(|p| p.get("name")).cloned().unwrap_or(Value::Null),
+                "webUrl": url,
+                "adoptedSession": Value::Null,
+                "error": Value::Null,
+                "updatedAt": now,
+            });
+            st.watch_cancel = Some(Arc::clone(&cancel_flag));
+            st.web_watch = Some(watch_val.clone());
+            (known, watch_val)
+        };
+
+        let mut known_endpoints = known_eps;
+        let ep_res = self.backend.list_endpoints();
+        if ep_res.get("ok").and_then(Value::as_bool) == Some(true) {
+            if let Some(arr) = ep_res.get("endpoints").and_then(Value::as_array) {
+                for ep in arr.iter().filter_map(Value::as_str) {
+                    known_endpoints.insert(ep.to_owned());
+                }
+            }
+        }
+
+        self.bus.emit("web_watch_updated", web_url.clone());
+        self.notify_watch();
+
+        let me = Arc::clone(self);
+        let wid = watch_id.clone();
+        let _ = thread::Builder::new()
+            .name(format!("cs-watch-{wid}"))
+            .spawn(move || {
+                loop {
+                    let wait_ms = 4_500u64;
+                    let (lock, cv) = &me.watch_cv;
+                    let gen_before = *lock.lock().unwrap_or_else(|e| e.into_inner());
+                    let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+                    if *g == gen_before {
+                        let _ = cv.wait_timeout(g, std::time::Duration::from_millis(wait_ms));
+                    }
+                    if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    if now_ms() >= expires_at {
+                        let snap = {
+                            let mut st = me.state.lock().unwrap_or_else(|e| e.into_inner());
+                            let is_same = st
+                                .web_watch
+                                .as_ref()
+                                .and_then(|w| w.get("id"))
+                                .and_then(Value::as_str)
+                                == Some(wid.as_str());
+                            if !is_same {
+                                return;
+                            }
+                            if let Some(obj) = st.web_watch.as_mut().and_then(Value::as_object_mut) {
+                                obj.insert("status".to_owned(), json!("expired"));
+                                obj.insert("active".to_owned(), json!(false));
+                                obj.insert("updatedAt".to_owned(), json!(now_ms()));
+                            }
+                            st.watch_cancel = None;
+                            st.web_watch.clone()
+                        };
+                        if let Some(w) = snap {
+                            me.bus.emit("web_watch_updated", w);
+                        }
+                        me.notify_watch();
+                        return;
+                    }
+
+                    let _ = me.refresh_control_plane();
+                    if cancel_flag.load(std::sync::atomic::Ordering::SeqCst) {
+                        return;
+                    }
+                    let new_ep = {
+                        let st = me.state.lock().unwrap_or_else(|e| e.into_inner());
+                        let active_eps: HashSet<&str> = st
+                            .sessions
+                            .values()
+                            .filter_map(|s| s.get("endpoint").and_then(Value::as_str))
+                            .collect();
+                        st.orphans
+                            .iter()
+                            .filter_map(|o| o.get("endpoint").and_then(Value::as_str))
+                            .find(|ep| !known_endpoints.contains(*ep) && !active_eps.contains(*ep))
+                            .map(str::to_owned)
+                    };
+                    if let Some(ep) = new_ep {
+                        let adopt_res =
+                            me.adopt_orphan_with_profile(&ep, pref_name.as_deref(), prof.as_ref());
+                        if adopt_res.get("ok").and_then(Value::as_bool) == Some(true) {
+                            let sess = adopt_res.get("session").cloned().unwrap_or(Value::Null);
+                            let hw = sess.get("hardwareLabel").and_then(Value::as_str).unwrap_or("VM");
+                            let sname = sess.get("name").and_then(Value::as_str).unwrap_or("session");
+                            let snap = {
+                                let mut st = me.state.lock().unwrap_or_else(|e| e.into_inner());
+                                if let Some(obj) = st.web_watch.as_mut().and_then(Value::as_object_mut) {
+                                    obj.insert("status".to_owned(), json!("adopted"));
+                                    obj.insert("active".to_owned(), json!(false));
+                                    obj.insert("adoptedSession".to_owned(), sess.clone());
+                                    obj.insert("updatedAt".to_owned(), json!(now_ms()));
+                                }
+                                st.watch_cancel = None;
+                                st.web_watch.clone()
+                            };
+                            if let Some(w) = snap {
+                                me.bus.emit("web_watch_updated", w);
+                            }
+                            me.push_alert(
+                                "info",
+                                "web_adopted",
+                                &format!("Auto-adopted {hw} as '{sname}' from Colab Web."),
+                            );
+                            me.notify_watch();
+                            return;
+                        }
+                    }
+                }
+            });
+
+        web_url
+    }
+
+    pub fn stop_web_watch(&self) -> Value {
+        let snap = {
+            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(flag) = st.watch_cancel.take() {
+                flag.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            if let Some(obj) = st.web_watch.as_mut().and_then(Value::as_object_mut) {
+                if obj.get("active").and_then(Value::as_bool) == Some(true) {
+                    obj.insert("status".to_owned(), json!("cancelled"));
+                    obj.insert("active".to_owned(), json!(false));
+                    obj.insert("updatedAt".to_owned(), json!(now_ms()));
+                }
+            }
+            st.web_watch.clone()
+        };
+        if let Some(ref w) = snap {
+            self.bus.emit("web_watch_updated", w.clone());
+        }
+        self.notify_watch();
+        snap.unwrap_or_else(|| json!({ "status": "idle", "active": false }))
+    }
+
+    pub fn wait_web_watch(
+        &self,
+        timeout: std::time::Duration,
+        cancel: Option<&CancelToken>,
+    ) -> Result<Value, String> {
+        let _guard = cancel.map(|c| c.register_condvar(&self.watch_cv.1));
+        let deadline = std::time::Instant::now() + timeout;
+        loop {
+            if let Some(c) = cancel {
+                if c.is_cancelled() {
+                    return Err("Web watch wait cancelled.".to_owned());
+                }
+            }
+            let (cur, is_active) = {
+                let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                let w = st.web_watch.clone().unwrap_or_else(|| json!({ "status": "idle", "active": false }));
+                let act = w.get("active").and_then(Value::as_bool) == Some(true);
+                (w, act)
+            };
+            if !is_active {
+                return Ok(cur);
+            }
+            let now = std::time::Instant::now();
+            if now >= deadline {
+                return Err("Timed out waiting for Web runtime.".to_owned());
+            }
+            let (lock, cv) = &self.watch_cv;
+            let g = lock.lock().unwrap_or_else(|e| e.into_inner());
+            let _ = cv.wait_timeout(g, (deadline - now).min(std::time::Duration::from_millis(500)));
+        }
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub fn execute_run(
         &self,

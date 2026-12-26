@@ -34,6 +34,10 @@ for raw in sys.stdin.buffer:
         send({"id": rid, "ok": True, "result": {"ok": True, "events": []}})
     elif m == "stop_session":
         send({"id": rid, "ok": True, "result": {"ok": True, "name": p.get("name"), "endpoint": "ep1"}})
+    elif m == "rename_session":
+        send({"id": rid, "ok": True, "result": {"ok": True, "oldName": p.get("oldName"), "session": {"name": p.get("newName"), "endpoint": "ep1", "variant": "GPU", "accelerator": "L4", "machineShape": "STANDARD", "shapeLabel": "Standard", "hardwareLabel": "L4", "status": "idle", "isOrphan": False, "webUrl": "https://colab.research.google.com"}}})
+    elif m == "adopt_orphan":
+        send({"id": rid, "ok": True, "result": {"ok": True, "session": {"name": p.get("name") or "web-l4-1", "endpoint": p.get("endpoint"), "variant": "GPU", "accelerator": "L4", "machineShape": "STANDARD", "shapeLabel": "Standard", "hardwareLabel": "L4", "status": "idle", "isOrphan": False, "webUrl": "https://colab.research.google.com"}}})
     else:
         send({"id": rid, "ok": True, "result": {"ok": True}})
 "#;
@@ -152,7 +156,7 @@ fn mcp_gateway_runs_native_engine_and_bridges_slim_mock_shim() {
     assert_eq!(res_list["resources"][0]["uri"], "ui://colab-slide/app.html");
     let res_read = client.call("resources/read", json!({ "uri": "ui://colab-slide/app.html" }));
     let html = res_read["contents"][0]["text"].as_str().unwrap();
-    assert!(html.len() <= 180 * 1024, "dist/app.html exceeds 180 KiB: {}", html.len());
+    assert!(html.len() <= 220 * 1024, "dist/app.html exceeds 220 KiB: {}", html.len());
     assert!(html.contains("Colab Slide"));
     assert!(html.contains("color-scheme"));
     assert!(!html.contains("orbit-ambient"));
@@ -245,6 +249,34 @@ fn mcp_gateway_runs_native_engine_and_bridges_slim_mock_shim() {
         json!({ "name": "ui_session_detail", "arguments": { "sessionName": "s1" } }),
     );
     assert_eq!(detail_after["structuredContent"]["items"].as_array().unwrap().len(), 0);
+
+    // 10. colab_session schema & actions expose adopt, watch_web, and rename
+    let sess_tool = tools.iter().find(|t| t["name"] == "colab_session").unwrap();
+    let actions = sess_tool["inputSchema"]["properties"]["action"]["enum"].as_array().unwrap();
+    for expected in ["adopt", "watch_web", "rename"] {
+        assert!(actions.iter().any(|v| v == expected), "missing colab_session action {expected}");
+    }
+    let watch_start = client.call(
+        "tools/call",
+        json!({ "name": "colab_session", "arguments": { "action": "watch_web", "timeout_sec": 30 } }),
+    );
+    assert_eq!(watch_start["structuredContent"]["webWatch"]["status"], "watching");
+    let watch_stop = client.call(
+        "tools/call",
+        json!({ "name": "colab_session", "arguments": { "action": "watch_web", "cancel": true } }),
+    );
+    assert_eq!(watch_stop["structuredContent"]["webWatch"]["status"], "cancelled");
+
+    let adopted = client.call(
+        "tools/call",
+        json!({ "name": "colab_session", "arguments": { "action": "adopt", "endpoint": "ep-web-9", "name": "web-l4-test" } }),
+    );
+    assert_eq!(adopted["structuredContent"]["focusSessionName"], "web-l4-test");
+    let renamed = client.call(
+        "tools/call",
+        json!({ "name": "colab_session", "arguments": { "action": "rename", "session_name": "web-l4-test", "new_name": "eval-l4" } }),
+    );
+    assert_eq!(renamed["structuredContent"]["newName"], "eval-l4");
 
     client.close();
     let _ = fs::remove_dir_all(&dir);

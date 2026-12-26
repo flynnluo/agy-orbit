@@ -1,12 +1,24 @@
-import { Button } from "../kit";
+import { Button, Popover } from "../kit";
 import { useEffect, useState } from "preact/hooks";
-import { fmtSize, parentPath } from "../format";
-import { ArrowDownIcon, ArrowUpIcon, CloseIcon, FileIcon, FolderIcon, NotebookIcon, RefreshIcon } from "../icons";
+import { copyText, fmtSize, parentPath } from "../format";
+import {
+  ArrowUpIcon,
+  CloseIcon,
+  CopyIcon,
+  DownloadIcon,
+  FileIcon,
+  FolderIcon,
+  NotebookIcon,
+  RefreshIcon,
+  UploadIcon,
+} from "../icons";
 import {
   callUiAction,
   filesBySessionSig,
   loadFiles,
   openNotebook,
+  overviewSig,
+  saveSettings,
   showToast,
 } from "../state";
 
@@ -21,14 +33,32 @@ export function FilesPanel({
 }) {
   const st = filesBySessionSig.value[sessionName] || EMPTY_FILES;
   const { path, items, loading, error, loaded } = st;
+  const savedDlDir = overviewSig.value?.settings.downloadDir || "~/Downloads";
   const [confirmRm, setConfirmRm] = useState<string | null>(null);
-  const [dlTarget, setDlTarget] = useState<string>("~/Downloads");
+  const [dlTarget, setDlTarget] = useState<string>(savedDlDir);
+  const [showDlPop, setShowDlPop] = useState<boolean>(false);
+  const [filterText, setFilterText] = useState<string>("");
+  const [showUpload, setShowUpload] = useState<boolean>(false);
+  const [uploadLocal, setUploadLocal] = useState<string>("");
+  const [uploading, setUploading] = useState<boolean>(false);
+
+  useEffect(() => {
+    setDlTarget(savedDlDir);
+  }, [savedDlDir]);
 
   useEffect(() => {
     if (!loaded && !loading) {
       void loadFiles(sessionName, path || "content");
     }
   }, [sessionName, loaded, loading, path]);
+
+  const persistDlDir = () => {
+    const clean = dlTarget.trim() || "~/Downloads";
+    if (clean !== savedDlDir) {
+      void saveSettings({ downloadDir: clean }, "Download folder saved.");
+    }
+    setShowDlPop(false);
+  };
 
   const download = async (remotePath: string, isDir: boolean) => {
     const base = remotePath.split("/").filter(Boolean).pop() || "artifact";
@@ -48,6 +78,34 @@ export function FilesPanel({
     }
   };
 
+  const doUpload = async () => {
+    const localPath = uploadLocal.trim();
+    if (!localPath) {
+      showToast("Enter a local file path to upload.");
+      return;
+    }
+    const base = localPath.split(/[\\/]/).filter(Boolean).pop() || "upload";
+    const cleanDir = (path || "content").replace(/^\/+|\/+$/g, "") || "content";
+    const remotePath = `${cleanDir}/${base}`;
+    setUploading(true);
+    try {
+      await callUiAction("files_op", {
+        sessionName,
+        fileAction: "upload",
+        localPath,
+        remotePath,
+      });
+      setUploadLocal("");
+      setShowUpload(false);
+      showToast(`Uploaded -> /${remotePath}`);
+      await loadFiles(sessionName, cleanDir);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUploading(false);
+    }
+  };
+
   const remove = async (remotePath: string) => {
     try {
       await callUiAction("files_op", { sessionName, fileAction: "rm", remotePath });
@@ -64,21 +122,54 @@ export function FilesPanel({
     onOpenNotebook?.();
   };
 
+  const copyRemotePath = async () => {
+    const ok = await copyText(`/${path.replace(/^\/+/, "")}`);
+    showToast(ok ? "Copied remote path." : "Copy failed.");
+  };
+
+  const segments = (path || "content").split("/").filter(Boolean);
+  const q = filterText.trim().toLowerCase();
+  const visibleItems = q ? items.filter((it) => it.name.toLowerCase().includes(q)) : items;
+
   return (
     <div class="files-embedded">
       <div class="files-controls">
-        <div class="panel-toolbar">
-          <Button variant="subtle" size="xs" onClick={() => void loadFiles(sessionName, "content")}>/content</Button>
-          <Button variant="subtle" size="xs" onClick={() => void loadFiles(sessionName, "content/drive/MyDrive")} title="Browse Google Drive (mount Drive first if empty)">Drive</Button>
-          <Button variant="subtle" size="xs" class="card-head-btn" onClick={() => void loadFiles(sessionName, parentPath(path))} title="Parent folder">
-            <ArrowUpIcon size={11} />
-            <span>Up</span>
-          </Button>
-          <span class="grow" />
+        <div class="files-crumb-bar" title={`/${path}`}>
+          <div class="files-crumb-left">
+            <FolderIcon size={14} />
+            <div class="crumbs">
+              {segments.map((seg, i) => {
+                const target = segments.slice(0, i + 1).join("/");
+                const isLast = i === segments.length - 1;
+                return (
+                  <span key={target} class="crumb-item">
+                    {i > 0 && <span class="crumb-sep">/</span>}
+                    <button
+                      type="button"
+                      class={`crumb-btn ${isLast ? "is-cur" : ""}`}
+                      onClick={() => void loadFiles(sessionName, target)}
+                    >
+                      {seg}
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              class="icon-act-btn"
+              onClick={() => void copyRemotePath()}
+              title="Copy path"
+              aria-label="Copy remote path"
+            >
+              <CopyIcon size={12} />
+            </button>
+          </div>
           <Button
-            variant="subtle"
+            variant="ghost"
             iconOnly
             size="xs"
+            class="files-icon-btn"
             aria-busy={loading}
             onClick={() => {
               if (!loading) void loadFiles(sessionName, path);
@@ -86,33 +177,113 @@ export function FilesPanel({
             title="Refresh directory"
             aria-label="Refresh directory"
           >
-            <RefreshIcon size={12} class={loading ? "orbit-spin-smooth" : undefined} />
+            <RefreshIcon size={14} class={loading ? "orbit-spin-smooth" : undefined} />
           </Button>
         </div>
 
-        <div class="files-meta-row">
-          <div class="path-row grow" title={`/${path}`}>
-            <FolderIcon size={13} />
-            <code>/{path}</code>
-          </div>
-          <label class="dl-row" title="Destination folder for downloads">
-            <span>To</span>
-            <input
-              class="input xs dl-dir"
-              value={dlTarget}
-              onInput={(e) => setDlTarget((e.target as HTMLInputElement).value)}
-              placeholder="~/Downloads"
-            />
-          </label>
+        <div class="panel-toolbar">
+          <Button variant="subtle" size="xs" class="files-nav-btn" onClick={() => void loadFiles(sessionName, "content")}>/content</Button>
+          <Button variant="subtle" size="xs" class="files-nav-btn" onClick={() => void loadFiles(sessionName, "content/drive/MyDrive")} title="Browse Google Drive (mount Drive first if empty)">Drive</Button>
+          <Button
+            variant="subtle"
+            iconOnly
+            size="xs"
+            class="files-icon-btn"
+            onClick={() => void loadFiles(sessionName, parentPath(path))}
+            title="Parent folder"
+            aria-label="Parent folder"
+          >
+            <ArrowUpIcon size={12} />
+          </Button>
+          <Button
+            variant={showUpload ? "primary" : "subtle"}
+            size="xs"
+            class="files-nav-btn"
+            onClick={() => setShowUpload(!showUpload)}
+            title="Upload local file to current directory"
+          >
+            <UploadIcon size={12} />
+            <span>Upload</span>
+          </Button>
+          <input
+            class="input xs files-filter"
+            placeholder="Filter…"
+            value={filterText}
+            onInput={(e) => setFilterText((e.target as HTMLInputElement).value)}
+          />
+          <Popover
+            open={showDlPop}
+            onOpenChange={setShowDlPop}
+            align="end"
+            class="dl-pop-card"
+            trigger={
+              <Button
+                variant={showDlPop ? "primary" : "ghost"}
+                iconOnly
+                size="xs"
+                class="files-icon-btn"
+                onClick={() => setShowDlPop((v) => !v)}
+                aria-expanded={showDlPop}
+                title={`Download folder: ${savedDlDir}`}
+                aria-label="Configure download folder"
+              >
+                <DownloadIcon size={12} />
+              </Button>
+            }
+          >
+            <div class="dl-pop-title">Download Folder</div>
+            <div class="dl-pop-row">
+              <input
+                class="input xs grow"
+                value={dlTarget}
+                onInput={(e) => setDlTarget((e.target as HTMLInputElement).value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") persistDlDir();
+                }}
+                placeholder="~/Downloads"
+              />
+              <Button variant="primary" size="xs" class="cfg-btn" onClick={persistDlDir}>
+                Save
+              </Button>
+            </div>
+          </Popover>
         </div>
+
+        {showUpload && (
+          <div class="inline-upload-bar">
+            <input
+              class="input xs grow"
+              placeholder="Local path (e.g. ~/data/train.py)"
+              value={uploadLocal}
+              onInput={(e) => setUploadLocal((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void doUpload();
+                if (e.key === "Escape") setShowUpload(false);
+              }}
+            />
+            <Button variant="primary" size="xs" class="cfg-btn" disabled={uploading} onClick={() => void doUpload()}>
+              {uploading ? "…" : "Send"}
+            </Button>
+            <button
+              type="button"
+              class="icon-act-btn"
+              onClick={() => setShowUpload(false)}
+              aria-label="Cancel upload"
+            >
+              <CloseIcon size={12} />
+            </button>
+          </div>
+        )}
       </div>
 
       <div class="files-scroll">
         {error && <div class="alert-banner err">{error}</div>}
         {loading && items.length === 0 && <div class="muted-note">Loading remote files…</div>}
-        {items.length === 0 && !loading && !error && <div class="empty-card">Directory is empty.</div>}
+        {visibleItems.length === 0 && !loading && !error && (
+          <div class="empty-card">{q ? "No files match filter." : "Directory is empty."}</div>
+        )}
         <div class="files-list">
-          {items.map((item) => {
+          {visibleItems.map((item) => {
             const isDir = item.type === "directory";
             const isNb = !isDir && item.name.toLowerCase().endsWith(".ipynb");
             return (
@@ -136,25 +307,42 @@ export function FilesPanel({
                 )}
                 <div class="file-acts">
                   {isNb && (
-                    <Button variant="ghost" size="xs" onClick={() => openRemoteNb(item.path)}>
+                    <Button variant="ghost" size="xs" class="nb-save-btn" onClick={() => openRemoteNb(item.path)}>
                       Open
                     </Button>
                   )}
-                  <Button variant="ghost" size="xs" class="cap-act-btn" onClick={() => void download(item.path, isDir)} title={isDir ? "Download tar.gz" : "Download"}>
-                    <ArrowDownIcon size={11} />
-                    <span>{isDir ? "tgz" : ""}</span>
-                  </Button>
+                  <button
+                    type="button"
+                    class="file-dl-btn"
+                    onClick={() => void download(item.path, isDir)}
+                    title={isDir ? `Download tar.gz to ${savedDlDir}` : `Download to ${savedDlDir}`}
+                    aria-label={`Download ${item.name}`}
+                  >
+                    <DownloadIcon size={12} />
+                    {isDir && <span>tgz</span>}
+                  </button>
                   {confirmRm === item.path ? (
                     <span class="confirm-inline">
-                      <Button variant="danger" size="xs" onClick={() => void remove(item.path)}>Del</Button>
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => setConfirmRm(null)} aria-label="Cancel delete">
-                        <CloseIcon size={11} />
-                      </Button>
+                      <Button variant="danger" size="xs" class="nb-save-btn" onClick={() => void remove(item.path)}>Del</Button>
+                      <button
+                        type="button"
+                        class="icon-act-btn"
+                        onClick={() => setConfirmRm(null)}
+                        aria-label="Cancel delete"
+                      >
+                        <CloseIcon size={12} />
+                      </button>
                     </span>
                   ) : (
-                    <Button variant="ghost" iconOnly size="xs" tone="danger" class="cell-icon-btn" onClick={() => setConfirmRm(item.path)} aria-label={`Delete ${item.name}`}>
+                    <button
+                      type="button"
+                      class="icon-act-btn icon-act-del"
+                      onClick={() => setConfirmRm(item.path)}
+                      title={`Delete ${item.name}`}
+                      aria-label={`Delete ${item.name}`}
+                    >
                       <CloseIcon size={12} />
-                    </Button>
+                    </button>
                   )}
                 </div>
               </div>

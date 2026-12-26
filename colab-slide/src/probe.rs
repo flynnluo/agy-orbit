@@ -5,8 +5,8 @@ use crate::types::now_ms;
 use serde_json::{json, Value};
 
 pub const PROBE_PY: &str = concat!(
-    "import json,os,shutil,subprocess,sys\n",
-    "d={'gpu':None,'ram':None,'disk':None,'loadAvg':None,'uptimeSec':None,",
+    "import glob,json,os,shutil,subprocess,sys\n",
+    "d={'gpu':None,'tpu':None,'cpu':{'cores':os.cpu_count()},'ram':None,'disk':None,'loadAvg':None,'uptimeSec':None,",
     "'driveMounted':os.path.isdir('/content/drive/MyDrive'),'pythonVersion':sys.version.split()[0]}\n",
     "try:\n",
     " r=subprocess.run(['nvidia-smi','--query-gpu=name,memory.used,memory.total,utilization.gpu,temperature.gpu',",
@@ -15,6 +15,12 @@ pub const PROBE_PY: &str = concat!(
     "  p=[x.strip() for x in r.stdout.strip().splitlines()[0].split(',')]\n",
     "  if len(p)>=5:\n",
     "   d['gpu']={'name':p[0],'vramUsedMb':float(p[1]),'vramTotalMb':float(p[2]),'utilPct':float(p[3]),'tempC':float(p[4])}\n",
+    "except Exception: pass\n",
+    "try:\n",
+    " tn=os.environ.get('TPU_NAME') or os.environ.get('COLAB_TPU_ADDR') or ''\n",
+    " devs=glob.glob('/dev/accel*')\n",
+    " if tn or devs:\n",
+    "  d['tpu']={'name':tn or 'TPU','devices':len(devs) or 1}\n",
     "except Exception: pass\n",
     "try:\n",
     " m={}\n",
@@ -190,8 +196,10 @@ mod tests {
         assert_eq!(b64_encode(b"foobar"), "Zm9vYmFy");
         assert_eq!(b64_encode(b"f"), "Zg==");
         assert!(probe_ssh_cmd().contains("base64.b64decode("));
-        let parsed = parse_probe_json("noise\n__CS_PROBE__{\"uptimeSec\":12.5}\n").unwrap();
+        let parsed = parse_probe_json("noise\n__CS_PROBE__{\"uptimeSec\":12.5,\"cpu\":{\"cores\":8},\"tpu\":{\"name\":\"v5e1\",\"devices\":1}}\n").unwrap();
         assert_eq!(parsed["uptimeSec"], 12.5);
+        assert_eq!(parsed["cpu"]["cores"], 8);
+        assert_eq!(parsed["tpu"]["devices"], 1);
         assert!(parse_probe_json("no marker").is_none());
     }
 }

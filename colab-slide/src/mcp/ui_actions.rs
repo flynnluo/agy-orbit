@@ -50,12 +50,39 @@ pub fn handle_ui_action(
         "adopt_orphan" => {
             let ep = trim_opt(args, "endpoint").ok_or("endpoint is required")?;
             let name = trim_opt(args, "name");
-            let res = eng.adopt_orphan(&ep, name.as_deref());
+            let prof = eng.resolve_profile(trim_opt(args, "profile").as_deref());
+            let res = eng.adopt_orphan_with_profile(&ep, name.as_deref(), prof.as_ref());
             if res.get("ok").and_then(Value::as_bool) == Some(true) {
                 Ok(tool_ok("ok", Some(res)))
             } else {
                 Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("Adopt failed.")))
             }
+        }
+        "web_watch_start" => {
+            let name = trim_opt(args, "name");
+            let profile = trim_opt(args, "profile");
+            let timeout_sec = args.get("timeoutSec").and_then(Value::as_f64).map(|v| v.max(15.0) as u64);
+            let w = eng.start_web_watch(name.as_deref(), profile.as_deref(), timeout_sec);
+            Ok(tool_ok("ok", Some(json!({ "ok": true, "webWatch": w }))))
+        }
+        "web_watch_stop" => {
+            let w = eng.stop_web_watch();
+            Ok(tool_ok("ok", Some(json!({ "ok": true, "webWatch": w }))))
+        }
+        "rename_session" => {
+            let old_name = trim_opt(args, "oldName").ok_or("oldName is required")?;
+            let new_name = trim_opt(args, "newName").ok_or("newName is required")?;
+            let res = eng.rename_session(&old_name, &new_name);
+            if res.get("ok").and_then(Value::as_bool) == Some(true) {
+                Ok(tool_ok("ok", Some(res)))
+            } else {
+                Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("Rename failed.")))
+            }
+        }
+        "clear_console" => {
+            let name = trim_opt(args, "sessionName").ok_or("sessionName is required")?;
+            gw.bus.clear_console(&name);
+            Ok(tool_ok("ok", Some(json!({ "ok": true }))))
         }
         "queue_create" => {
             let q = create_queue_from_map(eng, args);

@@ -35,6 +35,7 @@ pub trait ColabBackend: Send + Sync {
     ) -> Value;
     fn stop_session(&self, name: Option<&str>, endpoint: Option<&str>, reason: &str) -> Value;
     fn adopt_orphan(&self, endpoint: &str, name: Option<&str>) -> Value;
+    fn rename_session(&self, old_name: &str, new_name: &str) -> Value;
     fn get_web_url(&self, name: Option<&str>, endpoint: Option<&str>) -> Value;
     fn get_history(&self, name: &str, limit: usize) -> Value;
     fn diagnostics(&self, check_tokeninfo: bool) -> Value;

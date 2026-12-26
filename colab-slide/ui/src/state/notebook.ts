@@ -208,6 +208,7 @@ export async function runNotebookCell(sessionName: string, cellId: string): Prom
     const res = await callUiAction<{
       ok: boolean;
       executionCount: number | null;
+      durationMs?: number;
       outputs: ExecOutputEntry[];
       error?: string;
     }>("notebook_run_cell", { sessionName, cellId, code: cell.source }, 3_600_000);
@@ -223,7 +224,12 @@ export async function runNotebookCell(sessionName: string, cellId: string): Prom
             ...latest.doc,
             cells: latest.doc.cells.map((c) =>
               c.id === cellId
-                ? { ...c, executionCount: res.executionCount, outputs: res.outputs || c.outputs || [] }
+                ? {
+                    ...c,
+                    executionCount: res.executionCount,
+                    lastDurationMs: typeof res.durationMs === "number" ? res.durationMs : null,
+                    outputs: res.outputs || c.outputs || [],
+                  }
                 : c,
             ),
           },

@@ -1,15 +1,28 @@
-import { Button, CustomSelect, SegmentedTabs, type TabOption } from "../kit";
+import { Button, CustomSelect, Popover, SegmentedTabs, type TabOption } from "../kit";
 import { useEffect, useRef, useState } from "preact/hooks";
 import { openLink } from "../bridge";
-import { clampPct, fmtExactUptime, fmtRelativeAge, formatStreamText, isHighMemSession, pctTone } from "../format";
+import {
+  clampPct,
+  copyText,
+  fmtClockTime,
+  fmtCountdown,
+  fmtDurationMs,
+  fmtExactUptime,
+  fmtRelativeAge,
+  formatStreamText,
+  isHighMemSession,
+  pctTone,
+} from "../format";
 import {
   ActivityIcon,
   ArrowDownIcon,
   ArrowUpIcon,
   ChevronIcon,
   CloseIcon,
+  CopyIcon,
   EditIcon,
   ExternalIcon,
+  FlatCheckbox,
   GaugeBar,
   PlayIcon,
   PlusIcon,
@@ -18,40 +31,65 @@ import {
   SaveIcon,
   StopSquareIcon,
   TerminalIcon,
+  TrashIcon,
 } from "../icons";
 import { highlightCode, renderMarkdown } from "../markdown";
 import {
   callUiAction,
+  clearConsole,
   consoleItemsSig,
+  executeComposer,
   lightboxSrcSig,
+  loadComposerHistory,
   mutateNotebook,
   notebooksSig,
   nowTickSig,
   openNotebook,
   overviewSig,
+  pushComposerHistory,
   resolveConflictReload,
   runAllCells,
-  runComposerCommand,
   runNotebookCell,
   saveNotebook,
   showToast,
+  SLASH_COMMANDS,
   stopSession,
   stoppingSetSig,
+  type SlashCommandDef,
 } from "../state";
-import type { ExecOutputEntry, NotebookCell, SessionInfo } from "../types";
+import type { ExecOutputEntry, KeepAliveMode, NotebookCell, SessionInfo } from "../types";
 import { FilesPanel } from "./FilesPanel";
 
 type TaskTab = "notebook" | "files" | "log";
+type LogFilter = "all" | "error" | "agent" | "sidebar";
 
 const BIND_LOC_OPTIONS = [
   { value: "local", label: "Local .ipynb" },
   { value: "remote", label: "Remote .ipynb" },
 ] as const;
 
-function OutputBlock({ outputs }: { outputs: ExecOutputEntry[] }) {
+const AWAKE_MODE_OPTIONS = [
+  { value: "kernel" as KeepAliveMode, label: "Kernel" },
+  { value: "ssh" as KeepAliveMode, label: "SSH" },
+] as const;
+
+const CMD_GROUPS: ReadonlyArray<SlashCommandDef["group"]> = ["Runtime", "Files", "Control", "AGY"];
+
+function OutputBlock({ outputs, onCopy }: { outputs: ExecOutputEntry[]; onCopy?: () => void }) {
   if (!outputs.length) return null;
   return (
     <div class="cell-outputs">
+      {onCopy && (
+        <button
+          type="button"
+          class="icon-act-btn cell-out-copy"
+          onClick={onCopy}
+          title="Copy output"
+          aria-label="Copy output"
+        >
+          <CopyIcon size={12} />
+        </button>
+      )}
       {outputs.map((o, idx) => {
         if (o.type === "stream") {
           return (
@@ -94,6 +132,10 @@ function ProbeUptime({ uptimeSec, sampledAt }: { uptimeSec?: number | null; samp
   return <span class="probe-mono">{fmtExactUptime(uptimeSec, sampledAt, nowTickSig.value)}</span>;
 }
 
+function AwakeCountdown({ nextPingAt }: { nextPingAt: number }) {
+  return <span>Next in {fmtCountdown(nextPingAt, nowTickSig.value)}</span>;
+}
+
 export function NotebookPane({ session, paneRole }: { session: SessionInfo; paneRole: "primary" | "secondary" }) {
   const nb = notebooksSig.value[session.name];
   const consoleItems = consoleItemsSig.value[session.name] || [];
@@ -103,12 +145,25 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
   const [showBind, setShowBind] = useState(false);
   const [bindLoc, setBindLoc] = useState<"local" | "remote">("local");
   const [bindPath, setBindPath] = useState("");
+  const [pendingOpen, setPendingOpen] = useState<{ loc: "local" | "remote"; path: string } | null>(null);
   const [saveAsOpen, setSaveAsOpen] = useState(false);
   const [saveAsPath, setSaveAsPath] = useState("");
   const [composer, setComposer] = useState("");
+  const [cmdMenuForced, setCmdMenuForced] = useState(false);
+  const [cmdSelIdx, setCmdSelIdx] = useState(0);
+  const [cmdHistory, setCmdHistory] = useState<string[]>(() => loadComposerHistory());
+  const [histCursor, setHistCursor] = useState<number | null>(null);
+  const composerRef = useRef<HTMLTextAreaElement>(null);
+  const composerWrapRef = useRef<HTMLFormElement>(null);
+  const cmdListRef = useRef<HTMLDivElement>(null);
+  const lastPtrRef = useRef({ x: -1, y: -1 });
   const [taskTab, setTaskTab] = useState<TaskTab>("notebook");
+  const [logFilter, setLogFilter] = useState<LogFilter>("all");
   const [showProbe, setShowProbe] = useState(false);
   const [probing, setProbing] = useState(false);
+  const [showAwake, setShowAwake] = useState(false);
+  const [renaming, setRenaming] = useState(false);
+  const [renameDraft, setRenameDraft] = useState(session.name);
   const pollInFlightRef = useRef(false);
   const sampledAtRef = useRef<number>(0);
 
@@ -117,7 +172,13 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
   const probeIntervalSec = overviewSig.value?.settings.probeIntervalSec ?? 60;
 
   useEffect(() => {
-    if (!showProbe || probeIntervalSec <= 0) return;
+    setRenameDraft(session.name);
+    setRenaming(false);
+  }, [session.name]);
+
+  // Keep telemetry micro-bars live even when the drawer is collapsed.
+  useEffect(() => {
+    if (probeIntervalSec <= 0) return;
     const intervalMs = Math.max(10, probeIntervalSec) * 1000;
     let cancelled = false;
     const pollOnce = () => {
@@ -144,15 +205,40 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
       window.clearInterval(id);
       document.removeEventListener("visibilitychange", onVis);
     };
-  }, [showProbe, session.name, probeIntervalSec]);
+  }, [session.name, probeIntervalSec]);
 
   const m = probe?.metrics;
   const vramPct = m?.gpu ? clampPct(m.gpu.vramUsedMb, m.gpu.vramTotalMb) : 0;
   const ramPct = m?.ram ? clampPct(m.ram.usedMb, m.ram.totalMb) : 0;
   const diskPct = m?.disk ? clampPct(m.disk.usedGb, m.disk.totalGb) : 0;
   const ka = session.keepAlive;
-  const rate = overviewSig.value?.usage.rateHourly;
   const isHm = isHighMemSession(session);
+
+  const probeTitleParts: string[] = [];
+  if (m?.gpu) {
+    probeTitleParts.push(
+      `${m.gpu.name}: ${(m.gpu.vramUsedMb / 1024).toFixed(1)}/${(m.gpu.vramTotalMb / 1024).toFixed(1)} GB · ${Math.round(m.gpu.utilPct)}% · ${Math.round(m.gpu.tempC)}°C`,
+    );
+  }
+  if (m?.tpu) probeTitleParts.push(`TPU ${m.tpu.name} (${m.tpu.devices})`);
+  if (m?.ram) {
+    probeTitleParts.push(
+      `RAM ${(m.ram.usedMb / 1024).toFixed(1)}/${(m.ram.totalMb / 1024).toFixed(1)} GB${m.cpu?.cores ? ` · ${m.cpu.cores} vCPU` : ""}`,
+    );
+  }
+  const probeTooltip = probeTitleParts.length > 0 ? probeTitleParts.join("\n") : "Toggle VM telemetry details";
+
+  const awakeFallback = ka?.lastResult === "ok_kernel_fallback";
+  const awakeWarn = Boolean(ka?.enabled && (awakeFallback || (ka.consecutiveFailures || 0) > 0));
+  const awakeErr = Boolean(!ka?.enabled && ka?.lastResult === "error");
+  const awakeCls = awakeErr ? "err" : awakeWarn ? "warn" : ka?.enabled ? "on" : "";
+  const awakeStatusTag = awakeErr
+    ? { label: "ERROR", tone: "err" }
+    : awakeFallback
+      ? { label: "FALLBACK", tone: "warn" }
+      : ka?.enabled
+        ? { label: "ON", tone: "ok" }
+        : { label: "OFF", tone: "muted" };
 
   const taskOptions: Array<TabOption<TaskTab>> = [
     { value: "notebook", label: "Notebook" },
@@ -181,6 +267,46 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
     }
   };
 
+  const commitRename = async () => {
+    const next = renameDraft.trim();
+    setRenaming(false);
+    if (!next || next === session.name) {
+      setRenameDraft(session.name);
+      return;
+    }
+    try {
+      await callUiAction("rename_session", { oldName: session.name, newName: next });
+      showToast(`Renamed to '${next}'.`);
+    } catch (err) {
+      setRenameDraft(session.name);
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const updateAwake = async (patch: Partial<{ enabled: boolean; mode: KeepAliveMode; intervalMin: number; maxHours: number; stopOnExpire: boolean }>) => {
+    try {
+      await callUiAction("keepalive_update", {
+        sessionName: session.name,
+        enabled: patch.enabled ?? Boolean(ka?.enabled),
+        mode: patch.mode ?? ka?.mode ?? overviewSig.value?.settings.defaultKeepAliveMode ?? "kernel",
+        intervalMin: patch.intervalMin ?? ka?.intervalMin ?? overviewSig.value?.settings.defaultKeepAliveIntervalMin ?? 10,
+        maxHours: patch.maxHours ?? ka?.maxHours ?? overviewSig.value?.settings.defaultKeepAliveMaxHours ?? 4,
+        stopOnExpire: patch.stopOnExpire ?? Boolean(ka?.stopOnExpire),
+      });
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : String(err));
+    }
+  };
+
+  const requestOpenBind = (loc: "local" | "remote", path: string) => {
+    if (nb?.dirty && nb.path && path !== nb.path) {
+      setPendingOpen({ loc, path });
+      return;
+    }
+    void openNotebook(session.name, loc, path);
+    setShowBind(false);
+  };
+
   const addCell = (type: "code" | "markdown", afterIdx?: number) => {
     const id = `c-${Math.random().toString(36).slice(2, 8)}`;
     const cell: NotebookCell =
@@ -205,6 +331,12 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
     });
   };
 
+  const clearCellOutputs = (id: string) => {
+    mutateNotebook(session.name, (cells) =>
+      cells.map((c) => (c.id === id ? { ...c, outputs: [], executionCount: null } : c)),
+    );
+  };
+
   const deleteCell = (id: string) => {
     mutateNotebook(session.name, (cells) => cells.filter((c) => c.id !== id));
   };
@@ -219,16 +351,109 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
     mutateNotebook(session.name, (cells) => cells.map((c) => (c.id === id ? { ...c, source } : c)));
   };
 
-  const submitComposer = async () => {
-    const text = composer.trim();
+  const onCodeKeyDown = (cell: NotebookCell, e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey || e.shiftKey) && e.key === "Enter") {
+      e.preventDefault();
+      void runNotebookCell(session.name, cell.id);
+      return;
+    }
+    if (e.key === "Tab") {
+      e.preventDefault();
+      const ta = e.currentTarget as HTMLTextAreaElement;
+      const start = ta.selectionStart;
+      const end = ta.selectionEnd;
+      const val = ta.value;
+      if (!e.shiftKey) {
+        const next = `${val.slice(0, start)}  ${val.slice(end)}`;
+        updateSource(cell.id, next);
+        requestAnimationFrame(() => {
+          ta.selectionStart = ta.selectionEnd = start + 2;
+        });
+      } else {
+        const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+        const remove = val.slice(lineStart).startsWith("  ") ? 2 : val.slice(lineStart).startsWith(" ") ? 1 : 0;
+        if (remove > 0) {
+          const next = val.slice(0, lineStart) + val.slice(lineStart + remove);
+          updateSource(cell.id, next);
+          requestAnimationFrame(() => {
+            ta.selectionStart = Math.max(lineStart, start - remove);
+            ta.selectionEnd = Math.max(lineStart, end - remove);
+          });
+        }
+      }
+    }
+  };
+
+  const slashMatch = /^\/([a-z-]*)$/i.exec(composer);
+  const menuOpen = Boolean(cmdMenuForced || slashMatch);
+  const menuQuery = (slashMatch ? slashMatch[1] : "").toLowerCase();
+  const matchedCmds: ReadonlyArray<SlashCommandDef> = menuOpen
+    ? SLASH_COMMANDS.filter((c) => !menuQuery || c.cmd.slice(1).includes(menuQuery) || c.desc.toLowerCase().includes(menuQuery))
+    : [];
+  const groupedCmds = CMD_GROUPS.map((group) => ({
+    group,
+    items: matchedCmds.filter((c) => c.group === group),
+  })).filter((g) => g.items.length > 0);
+  const filteredCmds: ReadonlyArray<SlashCommandDef> = groupedCmds.flatMap((g) => g.items);
+
+  useEffect(() => {
+    setCmdSelIdx(0);
+  }, [menuQuery, menuOpen]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const el = cmdListRef.current?.querySelector<HTMLElement>(`[data-cmd-idx="${cmdSelIdx}"]`);
+    el?.scrollIntoView({ block: "nearest" });
+  }, [cmdSelIdx, menuOpen, menuQuery]);
+
+  useEffect(() => {
+    if (!cmdMenuForced) return;
+    const onDown = (ev: MouseEvent) => {
+      if (!composerWrapRef.current?.contains(ev.target as Node)) setCmdMenuForced(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    return () => document.removeEventListener("mousedown", onDown);
+  }, [cmdMenuForced]);
+
+  const submitComposer = async (overrideText?: string, opts?: { clearAndRecord?: boolean }) => {
+    const text = (overrideText ?? composer).trim();
     if (!text) return;
-    setComposer("");
+    if (overrideText === undefined || opts?.clearAndRecord) {
+      setComposer("");
+      setCmdMenuForced(false);
+      setHistCursor(null);
+      setCmdHistory(pushComposerHistory(text));
+      if (composerRef.current) composerRef.current.style.height = "auto";
+    }
     try {
-      await runComposerCommand(session.name, text);
-      if (!text.startsWith("/")) setTaskTab("log");
+      const res = await executeComposer(session.name, text);
+      if (res.switchTab) setTaskTab(res.switchTab);
     } catch (err) {
       showToast(err instanceof Error ? err.message : String(err));
     }
+  };
+
+  const pickCommand = (item: SlashCommandDef, completeOnly = false) => {
+    if (!completeOnly && item.instantRun) {
+      void submitComposer(item.cmd, { clearAndRecord: true });
+      return;
+    }
+    const val = item.requiresArgs || item.args ? `${item.cmd} ` : item.cmd;
+    setComposer(val);
+    setCmdMenuForced(false);
+    setHistCursor(null);
+    requestAnimationFrame(() => {
+      const el = composerRef.current;
+      if (!el) return;
+      el.focus();
+      el.selectionStart = el.selectionEnd = val.length;
+      syncComposerHeight(el);
+    });
+  };
+
+  const syncComposerHeight = (el: HTMLTextAreaElement) => {
+    el.style.height = "auto";
+    el.style.height = `${Math.min(96, Math.max(26, el.scrollHeight))}px`;
   };
 
   const openWeb = async () => {
@@ -244,18 +469,6 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
     }
   };
 
-  const toggleKeepAlive = async () => {
-    try {
-      await callUiAction("keepalive_update", {
-        sessionName: session.name,
-        enabled: !ka?.enabled,
-        mode: ka?.mode || overviewSig.value?.settings.defaultKeepAliveMode || "kernel",
-      });
-    } catch (err) {
-      showToast(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const insertConsoleAsCell = (code: string) => {
     const id = `c-${Math.random().toString(36).slice(2, 8)}`;
     mutateNotebook(session.name, (cells) => [
@@ -266,22 +479,71 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
     showToast("Inserted into notebook.");
   };
 
+  const copyOutputs = async (outputs: ExecOutputEntry[]) => {
+    const txt = outputs
+      .map((o) => (o.type === "stream" ? formatStreamText(o.text || "") : o.type === "error" ? (o.traceback?.join("") || `${o.ename}: ${o.evalue}`) : o.text || ""))
+      .join("\n")
+      .trim();
+    if (!txt) {
+      showToast("No text output to copy.");
+      return;
+    }
+    const ok = await copyText(txt);
+    showToast(ok ? "Copied output." : "Copy failed.");
+  };
+
+  const filteredConsole = consoleItems.filter((it) => {
+    if (logFilter === "error") return it.status === "error";
+    if (logFilter === "agent") return it.origin === "agent";
+    if (logFilter === "sidebar") return it.origin === "sidebar";
+    return true;
+  });
+
   return (
     <div class={`nb-pane pane-${paneRole}`}>
       <section class="session-card">
         <div class="cap-top">
           <div class="cap-left">
             <span class={`led ${session.status === "busy" ? "busy" : "ok"}`} />
-            <span class="cap-title">{session.name}</span>
+            {renaming ? (
+              <input
+                class="cap-rename-in"
+                value={renameDraft}
+                autoFocus
+                onInput={(e) => setRenameDraft((e.target as HTMLInputElement).value)}
+                onBlur={() => void commitRename()}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") void commitRename();
+                  if (e.key === "Escape") {
+                    setRenameDraft(session.name);
+                    setRenaming(false);
+                  }
+                }}
+              />
+            ) : (
+              <span class="cap-title-wrap">
+                <span class="cap-title" onDblClick={() => setRenaming(true)} title="Double-click to rename session">
+                  {session.name}
+                </span>
+                <button
+                  type="button"
+                  class="cap-rename-btn"
+                  onClick={() => setRenaming(true)}
+                  title="Rename session"
+                  aria-label="Rename session"
+                >
+                  <EditIcon size={12} />
+                </button>
+              </span>
+            )}
             <span class="code-tag tone-muted">{session.hardwareLabel}</span>
             {isHm && <span class="hm-badge" title="High-RAM machine shape">HM</span>}
-            {typeof rate === "number" && <span class="cap-rate">{rate.toFixed(2)}/h</span>}
           </div>
           <button
             class={`cap-probe-btn ${showProbe ? "active" : ""}`}
             onClick={() => setShowProbe(!showProbe)}
             aria-expanded={showProbe}
-            title="Toggle VM telemetry details"
+            title={probeTooltip}
           >
             {m?.gpu && (
               <span class="bar-chip">
@@ -292,6 +554,12 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                 <span class="bar-pct">{Math.round(vramPct)}%</span>
               </span>
             )}
+            {!m?.gpu && m?.tpu && (
+              <span class="bar-chip">
+                <span class="code-tag tone-info">TPU×{m.tpu.devices}</span>
+              </span>
+            )}
+            {(m?.gpu || m?.tpu) && m?.ram && <span class="bar-sep" aria-hidden="true" />}
             {m?.ram && (
               <span class="bar-chip">
                 <span class="bar-lbl">RAM</span>
@@ -301,32 +569,102 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                 <span class="bar-pct">{Math.round(ramPct)}%</span>
               </span>
             )}
-            {!m?.gpu && !m?.ram && (
+            {!m?.gpu && !m?.tpu && !m?.ram && (
               <span class="bar-lbl">{probe?.ok === false && !probe?.skipped ? "Telemetry err" : "Telemetry"}</span>
             )}
             <span class="probe-chev" aria-hidden="true">
-              <ChevronIcon size={11} dir={showProbe ? "down" : "right"} />
+              <ChevronIcon size={12} dir={showProbe ? "down" : "right"} />
             </span>
           </button>
         </div>
 
         <div class="cap-acts">
-          <button
-            class={`ka-pill ${ka?.enabled ? "on" : ""}`}
-            onClick={() => void toggleKeepAlive()}
-            aria-pressed={Boolean(ka?.enabled)}
-            title={
-              ka?.enabled
-                ? `Keep-Alive ON (${ka.mode}/${ka.intervalMin}m) — click to disable`
-                : "Keep-Alive OFF — click to enable"
+          <Popover
+            open={showAwake}
+            onOpenChange={setShowAwake}
+            align="start"
+            class="awake-pop-card"
+            trigger={
+              <button
+                type="button"
+                class={`awake-pill ${awakeCls}`}
+                onClick={() => setShowAwake((v) => !v)}
+                aria-expanded={showAwake}
+                title="Configure Awake (keep-alive) for this session"
+              >
+                <ActivityIcon size={12} />
+                <span>{ka?.enabled ? `Awake · ${ka.intervalMin}m` : "Awake"}</span>
+              </button>
             }
           >
-            <ActivityIcon size={12} />
-            <span>KA</span>
-          </button>
+            <div class="awake-pop-head">
+              <span class="row-gap">
+                <b>Keep Awake</b>
+                <span class={`code-tag tone-${awakeStatusTag.tone}`}>{awakeStatusTag.label}</span>
+              </span>
+              <Button
+                variant={ka?.enabled ? "subtle" : "primary"}
+                size="xs"
+                onClick={() => void updateAwake({ enabled: !ka?.enabled })}
+              >
+                {ka?.enabled ? "Turn Off" : "Turn On"}
+              </Button>
+            </div>
+            <div class="awake-pop-row">
+              <span class="awake-lbl">Mode</span>
+              <SegmentedTabs
+                options={AWAKE_MODE_OPTIONS}
+                value={ka?.mode || overviewSig.value?.settings.defaultKeepAliveMode || "kernel"}
+                ariaLabel="Keep-awake mode"
+                class="cs-mode-tabs"
+                onChange={(mode) => void updateAwake({ mode })}
+              />
+            </div>
+            <div class="awake-pop-row">
+              <span class="awake-lbl">Interval</span>
+              <span class="row-gap">
+                <input
+                  type="number"
+                  class="input xs num"
+                  min={2}
+                  max={30}
+                  value={ka?.intervalMin ?? 10}
+                  onChange={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(v)) void updateAwake({ intervalMin: Math.min(30, Math.max(2, Math.round(v))) });
+                  }}
+                />
+                <span class="muted">min</span>
+                <input
+                  type="number"
+                  class="input xs num"
+                  min={0.5}
+                  max={24}
+                  step={0.5}
+                  value={ka?.maxHours ?? 4}
+                  onChange={(e) => {
+                    const v = Number((e.target as HTMLInputElement).value);
+                    if (Number.isFinite(v)) void updateAwake({ maxHours: Math.min(24, Math.max(0.5, v)) });
+                  }}
+                />
+                <span class="muted">h</span>
+              </span>
+            </div>
+            <FlatCheckbox
+              checked={Boolean(ka?.stopOnExpire)}
+              onChange={(checked) => void updateAwake({ stopOnExpire: checked })}
+            >
+              Stop VM when max duration expires
+            </FlatCheckbox>
+            <div class="awake-pop-foot">
+              <span>{ka?.enabled && ka?.nextPingAt ? <AwakeCountdown nextPingAt={ka.nextPingAt} /> : "Idle timer paused"}</span>
+              {ka?.lastResult && <span class="probe-mono">{ka.lastResult}</span>}
+            </div>
+            {ka?.lastError && <div class="muted-note err-text">{ka.lastError}</div>}
+          </Popover>
           <Button variant="ghost" size="xs" class="cap-act-btn" onClick={() => void openWeb()} title="Open runtime in Colab Web">
             <span>Web</span>
-            <ExternalIcon size={11} />
+            <ExternalIcon size={12} />
           </Button>
           <Button variant="ghost" size="xs" class="cap-act-btn" onClick={() => void callUiAction("restart_kernel", { sessionName: session.name })} title="Restart Kernel" aria-label="Restart Kernel">
             <RotateIcon size={12} />
@@ -341,7 +679,7 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
           <span class="grow" />
           {confirmStop ? (
             <span class="confirm-inline">
-              <Button variant="danger" size="xs" class="stop-pill is-confirm" disabled={stopping} onClick={() => { setConfirmStop(false); void stopSession(session.name); }}>
+              <Button variant="danger" size="xs" class="stop-btn is-confirm" disabled={stopping} onClick={() => { setConfirmStop(false); void stopSession(session.name); }}>
                 {stopping ? "Stopping…" : "Confirm Stop"}
               </Button>
               <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => setConfirmStop(false)} aria-label="Cancel stop">
@@ -351,12 +689,12 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
           ) : (
             <button
               type="button"
-              class="stop-pill"
+              class="stop-btn"
               disabled={stopping}
               onClick={() => setConfirmStop(true)}
               title="Terminate this Colab runtime"
             >
-              <StopSquareIcon size={9} />
+              <StopSquareIcon size={10} />
               <span>{stopping ? "…" : "Stop"}</span>
             </button>
           )}
@@ -383,7 +721,7 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                 title="Refresh telemetry"
                 aria-label="Refresh telemetry"
               >
-                <RefreshIcon size={13} class={probing ? "orbit-spin-smooth" : undefined} />
+                <RefreshIcon size={14} class={probing ? "orbit-spin-smooth" : undefined} />
               </Button>
             </div>
             {(probe?.sshWarning || (probe?.ok === false && probe?.error)) && (
@@ -407,6 +745,16 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                     </div>
                   </div>
                 )}
+                {!m.gpu && m.tpu && (
+                  <div class="probe-tile">
+                    <div class="probe-tile-head">
+                      <span>TPU</span>
+                      <span class="code-tag tone-info">{m.tpu.devices} dev</span>
+                    </div>
+                    <div class="probe-val">{m.tpu.name}</div>
+                    <div class="probe-meta-row"><span>Accelerator detected</span></div>
+                  </div>
+                )}
                 {m.ram && (
                   <div class="probe-tile">
                     <div class="probe-tile-head">
@@ -418,7 +766,7 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                     </div>
                     <GaugeBar pct={ramPct} />
                     <div class="probe-meta-row">
-                      <span>Host memory</span>
+                      <span>Host memory{m.cpu?.cores ? ` · ${m.cpu.cores} vCPU` : ""}</span>
                     </div>
                   </div>
                 )}
@@ -460,7 +808,7 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                 </div>
               </div>
             ) : (
-              <div class="muted-note">No probe snapshot yet — click ↻ to sample telemetry.</div>
+              <div class="muted-note">No probe snapshot yet — click refresh to sample telemetry.</div>
             )}
           </div>
         )}
@@ -477,10 +825,6 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
           />
           {taskTab === "notebook" && (
             <div class="row-gap task-acts">
-              <Button variant="ghost" size="sm" class="task-tb-btn" onClick={() => void saveNotebook(session.name)} disabled={!nb || nb.saving}>
-                <SaveIcon size={12} />
-                <span>{nb?.saving ? "Saving…" : "Save"}</span>
-              </Button>
               <Button variant="ghost" size="sm" class="task-tb-btn" onClick={() => addCell("code")}>
                 <PlusIcon size={12} />
                 <span>Code</span>
@@ -497,6 +841,7 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
           )}
         </div>
 
+        <div key={taskTab} class="task-body-anim">
         {taskTab === "notebook" && (
           <>
             <div class="nb-path-bar">
@@ -507,11 +852,22 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
               >
                 <span class="code-tag tone-muted">{nb?.location || "local"}</span>
                 <span class="nb-path-txt">{nb?.path ? nb.path.split("/").slice(-2).join("/") : "scratch.ipynb"}</span>
-                {nb?.dirty ? <span class="dirty-dot" title="Unsaved changes">●</span> : null}
+                {nb?.dirty ? <span class="dirty-dot" title="Unsaved changes" aria-label="Unsaved changes" /> : null}
                 <span class="path-edit-hint" aria-hidden="true">
-                  <EditIcon size={11} />
+                  <EditIcon size={12} />
                 </span>
               </button>
+              <Button
+                variant={nb?.dirty ? "primary" : "ghost"}
+                size="xs"
+                class="nb-save-btn"
+                onClick={() => void saveNotebook(session.name)}
+                disabled={!nb || nb.saving}
+                title="Save notebook (Cmd/Ctrl+S)"
+              >
+                <SaveIcon size={12} />
+                <span>{nb?.saving ? "Saving…" : "Save"}</span>
+              </Button>
             </div>
 
             {showBind && (
@@ -533,12 +889,45 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                   size="xs"
                   onClick={() => {
                     if (!bindPath.trim()) return;
-                    void openNotebook(session.name, bindLoc, bindPath.trim());
-                    setShowBind(false);
+                    requestOpenBind(bindLoc, bindPath.trim());
                   }}
                 >
                   Open
                 </Button>
+              </div>
+            )}
+
+            {pendingOpen && (
+              <div class="alert-banner warn inline-alert">
+                <span>Unsaved changes in current notebook.</span>
+                <span class="row-gap">
+                  <Button
+                    variant="primary"
+                    size="xs"
+                    onClick={async () => {
+                      const ok = await saveNotebook(session.name);
+                      if (ok) {
+                        void openNotebook(session.name, pendingOpen.loc, pendingOpen.path);
+                        setPendingOpen(null);
+                        setShowBind(false);
+                      }
+                    }}
+                  >
+                    Save &amp; Open
+                  </Button>
+                  <Button
+                    variant="danger"
+                    size="xs"
+                    onClick={() => {
+                      void openNotebook(session.name, pendingOpen.loc, pendingOpen.path);
+                      setPendingOpen(null);
+                      setShowBind(false);
+                    }}
+                  >
+                    Discard
+                  </Button>
+                  <Button variant="ghost" size="xs" onClick={() => setPendingOpen(null)}>Cancel</Button>
+                </span>
               </div>
             )}
 
@@ -571,17 +960,21 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                 const isRunning = nb.runningCellId === cell.id;
                 const isMd = cell.type === "markdown";
                 const isMdEditing = isMd && editingMd === cell.id;
+                const hasOutputs = !isMd && Boolean(cell.outputs && cell.outputs.length > 0);
                 return (
                   <div key={cell.id} class={`nb-cell ${cell.type} ${isRunning ? "running" : ""} ${cell.collapsed ? "collapsed" : ""}`}>
                     <div class="cell-head">
                       <button class="cell-gutter" onClick={() => toggleCollapse(cell.id)} title="Collapse/expand">
-                        <ChevronIcon size={11} dir={cell.collapsed ? "right" : "down"} />
+                        <ChevronIcon size={12} dir={cell.collapsed ? "right" : "down"} />
                         <span>{isMd ? "MD" : `[${isRunning ? "*" : cell.executionCount ?? " "}]`}</span>
+                        {!isMd && !isRunning && typeof cell.lastDurationMs === "number" && cell.lastDurationMs >= 0 && (
+                          <span class="cell-dur">{fmtDurationMs(cell.lastDurationMs)}</span>
+                        )}
                       </button>
                       <span class="grow" />
                       {!isMd && (
                         <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn cell-play-btn" disabled={isRunning} onClick={() => void runNotebookCell(session.name, cell.id)} title="Run cell" aria-label="Run cell">
-                          {isRunning ? "…" : <PlayIcon size={11} />}
+                          {isRunning ? <RefreshIcon size={12} class="orbit-spin-smooth" /> : <PlayIcon size={10} />}
                         </Button>
                       )}
                       {isMd && (
@@ -589,18 +982,36 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                           {isMdEditing ? "Preview" : "Edit"}
                         </Button>
                       )}
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === 0} onClick={() => moveCell(idx, -1)} title="Move up" aria-label="Move cell up">
-                        <ArrowUpIcon size={12} />
-                      </Button>
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === nb.doc.cells.length - 1} onClick={() => moveCell(idx, 1)} title="Move down" aria-label="Move cell down">
-                        <ArrowDownIcon size={12} />
-                      </Button>
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => addCell("code", idx)} title="Insert code below" aria-label="Insert code cell below">
-                        <PlusIcon size={12} />
-                      </Button>
-                      <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" tone="danger" onClick={() => deleteCell(cell.id)} title="Delete cell" aria-label="Delete cell">
-                        <CloseIcon size={12} />
-                      </Button>
+                      <span class="cell-util-acts">
+                        <Button
+                          variant="ghost"
+                          iconOnly
+                          size="xs"
+                          class="cell-icon-btn"
+                          onClick={() => void copyText(cell.source).then((ok) => showToast(ok ? "Copied cell." : "Copy failed."))}
+                          title="Copy cell source"
+                          aria-label="Copy cell source"
+                        >
+                          <CopyIcon size={12} />
+                        </Button>
+                        {hasOutputs && (
+                          <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => clearCellOutputs(cell.id)} title="Clear output" aria-label="Clear cell output">
+                            <TrashIcon size={12} />
+                          </Button>
+                        )}
+                        <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === 0} onClick={() => moveCell(idx, -1)} title="Move up" aria-label="Move cell up">
+                          <ArrowUpIcon size={12} />
+                        </Button>
+                        <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" disabled={idx === nb.doc.cells.length - 1} onClick={() => moveCell(idx, 1)} title="Move down" aria-label="Move cell down">
+                          <ArrowDownIcon size={12} />
+                        </Button>
+                        <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => addCell("code", idx)} title="Insert code below" aria-label="Insert code cell below">
+                          <PlusIcon size={12} />
+                        </Button>
+                        <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn cell-del-btn" onClick={() => deleteCell(cell.id)} title="Delete cell" aria-label="Delete cell">
+                          <CloseIcon size={12} />
+                        </Button>
+                      </span>
                     </div>
                     {!cell.collapsed && (
                       <>
@@ -630,26 +1041,25 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                             <div class="code-cell-wrap">
                               <textarea
                                 class="cell-editor code"
-                                rows={Math.max(2, cell.source.split("\n").length)}
+                                rows={1}
                                 value={cell.source}
+                                placeholder="Write Python or !shell…"
                                 spellcheck={false}
                                 onInput={(e) => updateSource(cell.id, (e.target as HTMLTextAreaElement).value)}
-                                onKeyDown={(e) => {
-                                  if ((e.metaKey || e.ctrlKey || e.shiftKey) && e.key === "Enter") {
-                                    e.preventDefault();
-                                    void runNotebookCell(session.name, cell.id);
-                                  }
+                                onKeyDown={(e) => onCodeKeyDown(cell, e as unknown as KeyboardEvent)}
+                              />
+                              <pre
+                                class="code-preview-hl"
+                                aria-hidden="true"
+                                dangerouslySetInnerHTML={{
+                                  __html: cell.source.length > 0 ? `${highlightCode(cell.source)}\n` : " \n ",
                                 }}
                               />
-                              {cell.source.trim() && (
-                                <pre
-                                  class="code-preview-hl"
-                                  aria-hidden="true"
-                                  dangerouslySetInnerHTML={{ __html: highlightCode(cell.source) + "\n" }}
-                                />
-                              )}
                             </div>
-                            <OutputBlock outputs={cell.outputs || []} />
+                            <OutputBlock
+                              outputs={cell.outputs || []}
+                              onCopy={() => void copyOutputs(cell.outputs || [])}
+                            />
                           </>
                         )}
                       </>
@@ -657,13 +1067,6 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
                   </div>
                 );
               })}
-
-              {nb && (
-                <button type="button" class="add-cell-ghost" onClick={() => addCell("code")}>
-                  <PlusIcon size={12} />
-                  <span>Add code cell</span>
-                </button>
-              )}
             </div>
           </>
         )}
@@ -675,52 +1078,230 @@ export function NotebookPane({ session, paneRole }: { session: SessionInfo; pane
         {taskTab === "log" && (
           <div class="nb-scroll">
             <div class="card-head log-head">
-              <span>
-                Execution Stream · {consoleItems.length > 30 ? `latest 30 of ${consoleItems.length}` : consoleItems.length}
-              </span>
-            </div>
-            {consoleItems.length === 0 && <div class="empty-card">No executions yet. Run a cell or use the composer below.</div>}
-            {consoleItems.slice(-30).map((it) => (
-              <div key={it.id} class={`stream-card ${it.status}`}>
-                <div class="row-between">
-                  <span class="stream-meta"><b>{it.label}</b> · {it.origin} · {it.status}</span>
-                  {it.code && (
-                    <Button variant="ghost" size="xs" onClick={() => insertConsoleAsCell(it.code!)}>
-                      + Cell
-                    </Button>
-                  )}
-                </div>
-                <OutputBlock outputs={it.outputs} />
+              <div class="filter-tabs">
+                {(["all", "error", "agent", "sidebar"] as const).map((f) => (
+                  <button key={f} class={`chip-tab ${logFilter === f ? "active" : ""}`} onClick={() => setLogFilter(f)}>
+                    {f === "all" ? `All (${consoleItems.length})` : f[0].toUpperCase() + f.slice(1)}
+                  </button>
+                ))}
               </div>
-            ))}
+              {consoleItems.length > 0 && (
+                <Button variant="ghost" size="xs" onClick={() => void clearConsole(session.name)}>
+                  Clear
+                </Button>
+              )}
+            </div>
+            {filteredConsole.length === 0 && (
+              <div class="empty-card">
+                {consoleItems.length === 0 ? "No executions yet. Run a cell or use the composer below." : "No matching entries."}
+              </div>
+            )}
+            {filteredConsole.slice(-30).map((it) => {
+              const dur = it.endedAt && it.startedAt ? fmtDurationMs(it.endedAt - it.startedAt) : "";
+              const clock = fmtClockTime(it.startedAt);
+              return (
+                <div key={it.id} class={`stream-card ${it.status}`}>
+                  <div class="row-between">
+                    <span class="stream-meta">
+                      <b>{it.label}</b>
+                      <span class={`code-tag tone-${it.status === "ok" ? "ok" : it.status === "error" ? "err" : "info"}`}>
+                        {it.status}
+                      </span>
+                      <span>
+                        {it.origin}
+                        {clock ? ` · ${clock}` : ""}
+                        {dur ? ` · ${dur}` : ""}
+                      </span>
+                    </span>
+                    <span class="row-gap">
+                      {it.code && (
+                        <button
+                          type="button"
+                          class="icon-act-btn"
+                          onClick={() => void submitComposer(it.code!)}
+                          title="Re-run"
+                          aria-label="Re-run command"
+                        >
+                          <RefreshIcon size={12} />
+                        </button>
+                      )}
+                      {it.outputs.length > 0 && (
+                        <Button variant="ghost" iconOnly size="xs" class="cell-icon-btn" onClick={() => void copyOutputs(it.outputs)} title="Copy output" aria-label="Copy output">
+                          <CopyIcon size={12} />
+                        </Button>
+                      )}
+                      {it.code && !it.code.trim().startsWith("/") && (
+                        <Button variant="ghost" size="xs" class="nb-save-btn" onClick={() => insertConsoleAsCell(it.code!)}>
+                          <PlusIcon size={12} />
+                          <span>Cell</span>
+                        </Button>
+                      )}
+                    </span>
+                  </div>
+                  <OutputBlock outputs={it.outputs} />
+                </div>
+              );
+            })}
           </div>
         )}
+        </div>
 
-        {taskTab !== "files" && (
-          <form
-            class="composer"
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submitComposer();
-            }}
-          >
-            <div class="composer-input-wrap">
-              <span class="composer-prompt-icon" aria-hidden="true">
-                <TerminalIcon size={12} />
-              </span>
-              <input
-                class="composer-in"
-                placeholder="Python / !shell / /agy / /ctx / /help"
-                value={composer}
-                onInput={(e) => setComposer((e.target as HTMLInputElement).value)}
-              />
+        <form
+          ref={composerWrapRef}
+          class="composer"
+          onSubmit={(e) => {
+            e.preventDefault();
+            void submitComposer();
+          }}
+        >
+          {menuOpen && filteredCmds.length > 0 && (
+            <div class="cmd-menu">
+              <div ref={cmdListRef} class="cmd-menu-list" role="listbox" aria-label="Slash commands">
+                {(() => {
+                  let flatIdx = 0;
+                  return groupedCmds.map((g) => (
+                    <div key={g.group}>
+                      <div class="cmd-menu-group">{g.group}</div>
+                      {g.items.map((c) => {
+                        const idx = flatIdx++;
+                        return (
+                          <button
+                            key={c.cmd}
+                            type="button"
+                            role="option"
+                            data-cmd-idx={idx}
+                            aria-selected={idx === cmdSelIdx}
+                            class={`cmd-menu-item${idx === cmdSelIdx ? " active" : ""}`}
+                            onMouseMove={(e) => {
+                              if (e.clientX !== lastPtrRef.current.x || e.clientY !== lastPtrRef.current.y) {
+                                lastPtrRef.current = { x: e.clientX, y: e.clientY };
+                                setCmdSelIdx(idx);
+                              }
+                            }}
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              pickCommand(c, false);
+                            }}
+                          >
+                            <span class="cmd-menu-left">
+                              <span class="cmd-menu-name">{c.cmd}</span>
+                              {c.args && <span class="cmd-menu-args">{c.args}</span>}
+                            </span>
+                            <span class="cmd-menu-desc">{c.desc}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ));
+                })()}
+              </div>
+              <div class="cmd-menu-foot">↑↓ Navigate · Tab Complete · Enter Run</div>
             </div>
-            <Button variant="primary" size="sm" class="composer-run-btn" type="submit">
+          )}
+          <div class="composer-shell">
+            <button
+              type="button"
+              class={`composer-cmd-btn${menuOpen ? " active" : ""}`}
+              onClick={() => {
+                const next = !cmdMenuForced;
+                setCmdMenuForced(next);
+                if (next) composerRef.current?.focus();
+              }}
+              title="Toggle slash command palette (/)"
+              aria-label="Toggle command palette"
+              aria-expanded={menuOpen}
+            >
+              <TerminalIcon size={14} />
+            </button>
+            <textarea
+              ref={composerRef}
+              rows={1}
+              class="composer-in"
+              placeholder="Python · !shell · / command"
+              value={composer}
+              onInput={(e) => {
+                const el = e.currentTarget as HTMLTextAreaElement;
+                setComposer(el.value);
+                setHistCursor(null);
+                if (!el.value.startsWith("/")) setCmdMenuForced(false);
+                syncComposerHeight(el);
+              }}
+              onKeyDown={(e) => {
+                if (menuOpen && filteredCmds.length > 0) {
+                  if (e.key === "ArrowDown") {
+                    e.preventDefault();
+                    setCmdSelIdx((i) => (i + 1) % filteredCmds.length);
+                    return;
+                  }
+                  if (e.key === "ArrowUp") {
+                    e.preventDefault();
+                    setCmdSelIdx((i) => (i - 1 + filteredCmds.length) % filteredCmds.length);
+                    return;
+                  }
+                  if (e.key === "Tab") {
+                    e.preventDefault();
+                    pickCommand(filteredCmds[cmdSelIdx] || filteredCmds[0], true);
+                    return;
+                  }
+                  if (e.key === "Escape") {
+                    e.preventDefault();
+                    setCmdMenuForced(false);
+                    if (slashMatch) setComposer("");
+                    return;
+                  }
+                  if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                    const sel = filteredCmds[cmdSelIdx] || filteredCmds[0];
+                    if (sel.instantRun) {
+                      e.preventDefault();
+                      pickCommand(sel, false);
+                      return;
+                    }
+                    const exactNoArg = !sel.requiresArgs && composer.trim().toLowerCase() === sel.cmd;
+                    if (!exactNoArg) {
+                      e.preventDefault();
+                      pickCommand(sel, true);
+                      return;
+                    }
+                  }
+                } else if (!e.shiftKey && e.key === "ArrowUp" && (!composer || histCursor !== null) && cmdHistory.length > 0) {
+                  e.preventDefault();
+                  const nextIdx = histCursor === null ? cmdHistory.length - 1 : Math.max(0, histCursor - 1);
+                  setHistCursor(nextIdx);
+                  setComposer(cmdHistory[nextIdx]);
+                  requestAnimationFrame(() => composerRef.current && syncComposerHeight(composerRef.current));
+                  return;
+                } else if (!e.shiftKey && e.key === "ArrowDown" && histCursor !== null) {
+                  e.preventDefault();
+                  const nextIdx = histCursor + 1;
+                  if (nextIdx >= cmdHistory.length) {
+                    setHistCursor(null);
+                    setComposer("");
+                  } else {
+                    setHistCursor(nextIdx);
+                    setComposer(cmdHistory[nextIdx]);
+                  }
+                  requestAnimationFrame(() => composerRef.current && syncComposerHeight(composerRef.current));
+                  return;
+                }
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                  e.preventDefault();
+                  void submitComposer();
+                }
+              }}
+            />
+            <Button
+              variant={composer.trim() ? "primary" : "subtle"}
+              size="sm"
+              class="composer-run-btn"
+              type="submit"
+              disabled={!composer.trim()}
+              title="Run (Enter · Shift+Enter for newline · ↑↓ history)"
+            >
               <PlayIcon size={10} />
               <span>Run</span>
             </Button>
-          </form>
-        )}
+          </div>
+        </form>
       </section>
     </div>
   );

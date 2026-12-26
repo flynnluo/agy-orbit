@@ -235,7 +235,110 @@ fn handle_session(
                 Some(json!({ "ok": true, "keepAlive": ka })),
             ))
         }
-        _ => Ok(tool_fail("action must be new, stop, interrupt, restart, or keepalive.")),
+        "adopt" => {
+            let explicit_ep = trim_opt(args, "endpoint");
+            let ep = if let Some(e) = explicit_ep {
+                e
+            } else {
+                let _ = eng.refresh_control_plane();
+                let ov = eng.get_overview(false);
+                let orphans = ov.get("orphans").and_then(Value::as_array).cloned().unwrap_or_default();
+                match orphans.len() {
+                    0 => return Ok(tool_fail("No unassigned browser runtimes detected to adopt.")),
+                    1 => orphans[0]
+                        .get("endpoint")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_owned(),
+                    _ => {
+                        let list = orphans
+                            .iter()
+                            .filter_map(|o| o.get("endpoint").and_then(Value::as_str))
+                            .collect::<Vec<_>>()
+                            .join(", ");
+                        return Ok(tool_fail(format!(
+                            "Multiple unassigned runtimes found ({list}); pass endpoint explicitly."
+                        )));
+                    }
+                }
+            };
+            let name = trim_opt(args, "name");
+            let prof = eng.resolve_profile(trim_opt(args, "profile").as_deref());
+            let res = eng.adopt_orphan_with_profile(&ep, name.as_deref(), prof.as_ref());
+            if res.get("ok").and_then(Value::as_bool) != Some(true) {
+                return Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("Adopt failed.")));
+            }
+            let sname = res
+                .get("session")
+                .and_then(|s| s.get("name"))
+                .and_then(Value::as_str)
+                .unwrap_or("session")
+                .to_owned();
+            let hw = res
+                .get("session")
+                .and_then(|s| s.get("hardwareLabel"))
+                .and_then(Value::as_str)
+                .unwrap_or("VM");
+            let mut ov = eng.get_overview(false);
+            if let Some(obj) = ov.as_object_mut() {
+                obj.insert("focusSessionName".to_owned(), json!(sname));
+                obj.insert("session".to_owned(), res.get("session").cloned().unwrap_or(Value::Null));
+            }
+            Ok(tool_ok(format!("Adopted {hw} runtime ({ep}) as '{sname}'."), Some(ov)))
+        }
+        "watch_web" => {
+            if opt_bool_or(args, "cancel", false) {
+                let w = eng.stop_web_watch();
+                return Ok(tool_ok("Stopped Colab Web watch.", Some(json!({ "ok": true, "webWatch": w }))));
+            }
+            let name = trim_opt(args, "name");
+            let profile = trim_opt(args, "profile");
+            let timeout_sec = args.get("timeout_sec").and_then(Value::as_f64).map(|v| v.max(15.0) as u64);
+            let w = eng.start_web_watch(name.as_deref(), profile.as_deref(), timeout_sec);
+            let url = w.get("webUrl").and_then(Value::as_str).unwrap_or("https://colab.research.google.com/").to_owned();
+            if opt_bool_or(args, "wait", false) {
+                let wait_dur = Duration::from_secs(timeout_sec.unwrap_or(180).saturating_add(5));
+                let final_w = eng.wait_web_watch(wait_dur, Some(&ctx.cancel))?;
+                let status = final_w.get("status").and_then(Value::as_str).unwrap_or("?").to_owned();
+                let mut ov = eng.get_overview(false);
+                if status == "adopted" {
+                    let adopted_meta = final_w.get("adoptedSession").filter(|v| v.is_object()).map(|sess| {
+                        (
+                            sess.get("name").and_then(Value::as_str).unwrap_or("session").to_owned(),
+                            sess.get("hardwareLabel").and_then(Value::as_str).unwrap_or("VM").to_owned(),
+                        )
+                    });
+                    if let Some((sname, hw)) = adopted_meta {
+                        if let Some(obj) = ov.as_object_mut() {
+                            obj.insert("focusSessionName".to_owned(), json!(sname));
+                            obj.insert("webWatch".to_owned(), final_w);
+                        }
+                        return Ok(tool_ok(format!("Auto-adopted {hw} as '{sname}' from Colab Web."), Some(ov)));
+                    }
+                }
+                if let Some(obj) = ov.as_object_mut() {
+                    obj.insert("webWatch".to_owned(), final_w);
+                }
+                return Ok(tool_ok(format!("Web watch ended with status={status}."), Some(ov)));
+            }
+            Ok(tool_ok(
+                format!("Watching Colab Web for new runtime ({url})."),
+                Some(json!({ "ok": true, "webWatch": w })),
+            ))
+        }
+        "rename" => {
+            let old_name = gw.resolve_session(trim_opt(args, "session_name").or_else(|| trim_opt(args, "name")).as_deref())?;
+            let Some(new_name) = trim_opt(args, "new_name") else {
+                return Ok(tool_fail("new_name is required for action=rename."));
+            };
+            let res = eng.rename_session(&old_name, &new_name);
+            if res.get("ok").and_then(Value::as_bool) != Some(true) {
+                return Ok(tool_fail(res.get("error").and_then(Value::as_str).unwrap_or("Rename failed.")));
+            }
+            let actual = res.get("newName").and_then(Value::as_str).unwrap_or(&new_name);
+            Ok(tool_ok(format!("Renamed session '{old_name}' -> '{actual}'."), Some(res)))
+        }
+        _ => Ok(tool_fail("action must be new, stop, interrupt, restart, keepalive, adopt, watch_web, or rename.")),
     }
 }
 

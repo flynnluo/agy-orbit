@@ -5,7 +5,17 @@ import { SessionStrip } from "./components/SessionStrip";
 import { SlideDrawer } from "./components/SlideDrawer";
 import { SplitWorkspace } from "./components/SplitWorkspace";
 import { TopRail } from "./components/TopRail";
-import { bootErrorSig, drawerTabSig, hostReadySig, lightboxSrcSig, loadOverview, overviewSig } from "./state";
+import {
+  activeSessionSig,
+  bootErrorSig,
+  drawerTabSig,
+  hostReadySig,
+  lightboxSrcSig,
+  loadOverview,
+  notebooksSig,
+  overviewSig,
+  saveNotebook,
+} from "./state";
 
 export function App({ showSkeletonSig }: { showSkeletonSig: Signal<boolean> }) {
   const lightbox = lightboxSrcSig.value;
@@ -18,6 +28,14 @@ export function App({ showSkeletonSig }: { showSkeletonSig: Signal<boolean> }) {
       if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "r") {
         e.preventDefault();
         void loadOverview(true, true);
+        return;
+      }
+      if ((e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "s") {
+        const s = activeSessionSig.value;
+        if (s && notebooksSig.value[s]) {
+          e.preventDefault();
+          void saveNotebook(s);
+        }
         return;
       }
       if (e.key !== "Escape") return;

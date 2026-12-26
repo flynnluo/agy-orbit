@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 import os
 import re
 import threading
+import time
 from typing import Any, Callable, Dict, List, Optional
 
 from colab_cli.runtime import ColabRuntime
@@ -17,6 +18,20 @@ from colab_cli.state import SessionState
 from adapter import ColabAdapter, now_ms, redact_secrets
 
 _MAX_IMAGE_BYTES = 2_500_000
+_IDLE_PING_SEC = 45.0
+_CONN_LOST_NEEDLES = (
+    "connection was lost",
+    "connection is already closed",
+    "broken pipe",
+    "connection reset",
+    "websocket",
+    "eof occurred",
+)
+
+
+def _is_conn_lost_error(exc: BaseException) -> bool:
+    low = str(exc).lower()
+    return any(needle in low for needle in _CONN_LOST_NEEDLES)
 
 
 def _is_systemexit(out: Dict[str, Any]) -> bool:
@@ -130,12 +145,43 @@ class SessionActor:
         self._runtime_lock = threading.Lock()
         self._runtime: Optional[ColabRuntime] = None
         self._runtime_token = ""
+        self._last_ws_used: float = 0.0
         self._exec_counter = 0
+
+    def _is_runtime_alive_sync(self, rt: ColabRuntime) -> bool:
+        kc = getattr(rt, "_kernel_client", None)
+        if kc is None:
+            return True
+        ws = getattr(getattr(kc, "_manager", None), "client", None)
+        if ws is None:
+            return False
+        if getattr(ws, "shutting_down", False):
+            return False
+        ready = getattr(ws, "connection_ready", None)
+        if ready is not None and not ready.is_set():
+            return False
+        th = getattr(ws, "connection_thread", None)
+        if th is not None and not th.is_alive():
+            return False
+        sock = getattr(getattr(ws, "kernel_socket", None), "sock", None)
+        if sock is not None:
+            if not getattr(sock, "connected", True):
+                return False
+            if self._last_ws_used > 0 and (time.monotonic() - self._last_ws_used) >= _IDLE_PING_SEC:
+                try:
+                    sock.ping()
+                except Exception:
+                    return False
+        return True
 
     def _ensure_runtime_sync(self) -> ColabRuntime:
         s = self.adapter.get_session_refreshed(self.name)
         with self._runtime_lock:
-            if self._runtime is not None and self._runtime_token == s.token:
+            if (
+                self._runtime is not None
+                and self._runtime_token == s.token
+                and self._is_runtime_alive_sync(self._runtime)
+            ):
                 return self._runtime
             if self._runtime is not None:
                 try:
@@ -143,6 +189,7 @@ class SessionActor:
                 except Exception:
                     pass
                 self._runtime = None
+                self._runtime_token = ""
 
             self._runtime = ColabRuntime(
                 s.url,
@@ -155,6 +202,7 @@ class SessionActor:
                 on_session_started=lambda sid: self.adapter.update_session(self.name, lambda cur: setattr(cur, "session_id", sid)),
             )
             self._runtime_token = s.token
+            self._last_ws_used = 0.0
             return self._runtime
 
     def _mark_running_sync(self, label: Optional[str], cell_title: Optional[str] = None) -> None:
@@ -175,26 +223,32 @@ class SessionActor:
                     pass
                 self._runtime = None
                 self._runtime_token = ""
+                self._last_ws_used = 0.0
 
     def _run_silent_sync(self, code: str, origin: str, timeout_sec: float) -> Dict[str, Any]:
-        try:
-            rt = self._ensure_runtime_sync()
-            outputs = rt.execute_code(code, allow_stdin=False, timeout=timeout_sec)
-            stdout_parts: List[str] = []
-            stderr_parts: List[str] = []
-            errors: List[str] = []
-            for out in outputs:
-                if out.get("output_type") == "stream":
-                    (stderr_parts if out.get("name") == "stderr" else stdout_parts).append(str(out.get("text", "")))
-                elif out.get("output_type") == "error":
-                    errors.append(f"{out.get('ename', 'Error')}: {out.get('evalue', '')}")
-            return {"ok": not errors, "origin": origin, "stdout": "".join(stdout_parts), "stderr": "".join(stderr_parts), "errors": errors}
-        except BaseException as exc:
-            self._invalidate_runtime_sync()
-            msg = redact_secrets(str(exc))
-            low = msg.lower()
-            kind = "not_found" if ("404" in low or "not found" in low) else "auth" if ("401" in low or "403" in low) else "error"
-            return {"ok": False, "errorKind": kind, "error": msg}
+        for attempt in range(2):
+            try:
+                rt = self._ensure_runtime_sync()
+                outputs = rt.execute_code(code, allow_stdin=False, timeout=timeout_sec)
+                self._last_ws_used = time.monotonic()
+                stdout_parts: List[str] = []
+                stderr_parts: List[str] = []
+                errors: List[str] = []
+                for out in outputs:
+                    if out.get("output_type") == "stream":
+                        (stderr_parts if out.get("name") == "stderr" else stdout_parts).append(str(out.get("text", "")))
+                    elif out.get("output_type") == "error":
+                        errors.append(f"{out.get('ename', 'Error')}: {out.get('evalue', '')}")
+                return {"ok": not errors, "origin": origin, "stdout": "".join(stdout_parts), "stderr": "".join(stderr_parts), "errors": errors}
+            except BaseException as exc:
+                self._invalidate_runtime_sync()
+                if attempt == 0 and _is_conn_lost_error(exc):
+                    continue
+                msg = redact_secrets(str(exc))
+                low = msg.lower()
+                kind = "not_found" if ("404" in low or "not found" in low) else "auth" if ("401" in low or "403" in low) else "error"
+                return {"ok": False, "errorKind": kind, "error": msg}
+        return {"ok": False, "errorKind": "error", "error": "Silent execution failed."}
 
     async def run_silent(self, code: str, *, origin: str, timeout_sec: float = 20.0) -> Dict[str, Any]:
         if self._exec_lock.locked():
@@ -291,97 +345,106 @@ class SessionActor:
             )
 
         try:
-            rt = self._ensure_runtime_sync()
-            prelude = _build_env_prelude(env_vars)
+            for attempt in range(2):
+                try:
+                    rt = self._ensure_runtime_sync()
+                    prelude = _build_env_prelude(env_vars)
 
-            if cells is not None:
-                if prelude:
-                    rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
-                for cell in cells:
-                    idx = int(cell.get("cellIndex", 0))
-                    title = str(cell.get("title") or f"cell-{idx + 1}")
-                    src = str(cell.get("code") or "")
-                    self._mark_running_sync(os.path.basename(file_path or "notebook.ipynb"), title)
-                    self._emit(
-                        "exec_event",
-                        {
-                            "sessionName": self.name,
-                            "runId": run_id,
-                            "origin": origin,
-                            "event": "cell_start",
-                            "cellIndex": idx,
-                            "title": title,
-                            "code": src,
-                            "timestamp": now_ms(),
-                        },
-                    )
-                    outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
-                    cell_outputs.append({"cellIndex": idx, "outputs": outs})
-                    if log_history:
-                        self.adapter.history.log_event(
-                            self.name,
-                            "execution",
-                            {
-                                "origin": origin,
-                                "run_id": run_id,
-                                "file": file_path,
-                                "cell": title,
-                                "code": src,
-                                "outputs": [o for o in outs if "data" not in o or "text/plain" in (o.get("data") or {})],
-                            },
-                        )
-                    errs = [o for o in outs if o.get("output_type") == "error"]
-                    if errs:
-                        last_err = errs[-1]
-                        exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
-                        if exit_code != 0:
-                            break
-            elif file_path:
-                abs_path = os.path.abspath(os.path.expanduser(file_path))
-                if not os.path.isfile(abs_path):
-                    raise FileNotFoundError(f"Local file not found: {abs_path}")
-                with open(abs_path, "r", encoding="utf-8") as f:
-                    src = f.read()
-                effective_argv = [abs_path, *[str(a) for a in argv]] if argv is not None else [abs_path]
-                full_code = _build_script_runner_code(src, filename=abs_path, env_vars=env_vars, argv=effective_argv)
-                outs = rt.execute_code(full_code, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
-                errs = [o for o in outs if o.get("output_type") == "error"]
-                if errs:
-                    last_err = errs[-1]
-                    exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
-                if log_history:
-                    self.adapter.history.log_event(
-                        self.name,
-                        "execution",
-                        {
-                            "origin": origin,
-                            "run_id": run_id,
-                            "file": abs_path,
-                            "code": src,
-                            "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
-                        },
-                    )
-            else:
-                if prelude:
-                    rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
-                src = code or ""
-                outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
-                errs = [o for o in outs if o.get("output_type") == "error"]
-                if errs:
-                    last_err = errs[-1]
-                    exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
-                if log_history:
-                    self.adapter.history.log_event(
-                        self.name,
-                        "execution",
-                        {
-                            "origin": origin,
-                            "run_id": run_id,
-                            "cell": cell_id,
-                            "code": src,
-                            "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
-                        },
-                    )
+                    if cells is not None:
+                        if prelude:
+                            rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
+                        for cell in cells:
+                            idx = int(cell.get("cellIndex", 0))
+                            title = str(cell.get("title") or f"cell-{idx + 1}")
+                            src = str(cell.get("code") or "")
+                            self._mark_running_sync(os.path.basename(file_path or "notebook.ipynb"), title)
+                            self._emit(
+                                "exec_event",
+                                {
+                                    "sessionName": self.name,
+                                    "runId": run_id,
+                                    "origin": origin,
+                                    "event": "cell_start",
+                                    "cellIndex": idx,
+                                    "title": title,
+                                    "code": src,
+                                    "timestamp": now_ms(),
+                                },
+                            )
+                            outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
+                            cell_outputs.append({"cellIndex": idx, "outputs": outs})
+                            if log_history:
+                                self.adapter.history.log_event(
+                                    self.name,
+                                    "execution",
+                                    {
+                                        "origin": origin,
+                                        "run_id": run_id,
+                                        "file": file_path,
+                                        "cell": title,
+                                        "code": src,
+                                        "outputs": [o for o in outs if "data" not in o or "text/plain" in (o.get("data") or {})],
+                                    },
+                                )
+                            errs = [o for o in outs if o.get("output_type") == "error"]
+                            if errs:
+                                last_err = errs[-1]
+                                exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+                                if exit_code != 0:
+                                    break
+                    elif file_path:
+                        abs_path = os.path.abspath(os.path.expanduser(file_path))
+                        if not os.path.isfile(abs_path):
+                            raise FileNotFoundError(f"Local file not found: {abs_path}")
+                        with open(abs_path, "r", encoding="utf-8") as f:
+                            src = f.read()
+                        effective_argv = [abs_path, *[str(a) for a in argv]] if argv is not None else [abs_path]
+                        full_code = _build_script_runner_code(src, filename=abs_path, env_vars=env_vars, argv=effective_argv)
+                        outs = rt.execute_code(full_code, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
+                        errs = [o for o in outs if o.get("output_type") == "error"]
+                        if errs:
+                            last_err = errs[-1]
+                            exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+                        if log_history:
+                            self.adapter.history.log_event(
+                                self.name,
+                                "execution",
+                                {
+                                    "origin": origin,
+                                    "run_id": run_id,
+                                    "file": abs_path,
+                                    "code": src,
+                                    "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
+                                },
+                            )
+                    else:
+                        if prelude:
+                            rt.execute_code(prelude, allow_stdin=False, timeout=timeout_sec)
+                        src = code or ""
+                        outs = rt.execute_code(src, allow_stdin=False, output_hook=handle_single_output, timeout=timeout_sec)
+                        errs = [o for o in outs if o.get("output_type") == "error"]
+                        if errs:
+                            last_err = errs[-1]
+                            exit_code = _systemexit_code(last_err) if _is_systemexit(last_err) else 1
+                        if log_history:
+                            self.adapter.history.log_event(
+                                self.name,
+                                "execution",
+                                {
+                                    "origin": origin,
+                                    "run_id": run_id,
+                                    "cell": cell_id,
+                                    "code": src,
+                                    "outputs": [o for o in outs if o.get("output_type") in ("stream", "error")],
+                                },
+                            )
+                    self._last_ws_used = time.monotonic()
+                    break
+                except BaseException as exc:
+                    if attempt == 0 and not ui_outputs and _is_conn_lost_error(exc):
+                        self._invalidate_runtime_sync()
+                        continue
+                    raise
 
             duration_ms = now_ms() - started_ms
             result = {

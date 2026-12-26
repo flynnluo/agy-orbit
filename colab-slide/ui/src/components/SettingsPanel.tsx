@@ -1,6 +1,6 @@
 import { Button, CustomSelect } from "../kit";
-import { useEffect } from "preact/hooks";
-import { CheckIcon, ChevronIcon, RefreshIcon } from "../icons";
+import { useEffect, useState } from "preact/hooks";
+import { CheckIcon, ChevronIcon, FlatCheckbox, RefreshIcon } from "../icons";
 import {
   diagDoneSig,
   diagRefreshingSig,
@@ -45,6 +45,16 @@ export function SettingsPanel() {
   const ov = overviewSig.value;
   const openSections = settingsOpenSectionsSig.value;
   const requestedSection = settingsSectionSig.value;
+  const [webUrlDraft, setWebUrlDraft] = useState(ov?.settings.defaultWebUrl || "");
+  const [dlDirDraft, setDlDirDraft] = useState(ov?.settings.downloadDir || "~/Downloads");
+
+  useEffect(() => {
+    setWebUrlDraft(ov?.settings.defaultWebUrl || "");
+  }, [ov?.settings.defaultWebUrl]);
+
+  useEffect(() => {
+    setDlDirDraft(ov?.settings.downloadDir || "~/Downloads");
+  }, [ov?.settings.downloadDir]);
 
   useEffect(() => {
     if (requestedSection !== null) {
@@ -112,30 +122,24 @@ export function SettingsPanel() {
     },
     {
       key: "keepalive",
-      title: "Keep-Alive",
+      title: "Awake (Keep-Alive)",
       value: `${settings.defaultKeepAliveMode === "kernel" ? "Kernel" : "SSH"} · ${settings.defaultKeepAliveIntervalMin}m`,
       led: "ok",
     },
   ];
-
-  const diagBusy = diagRefreshingSig.value;
-  const triggerDiag = () => {
-    void triggerDiagnosticsRefresh();
-  };
 
   const renderDetail = (key: SettingsSectionKey) => {
     if (key === "auth") {
       return (
         <div class="cfg-drawer">
           <div class="field-row">
-            <label>Provider</label>
+            <label class="muted xs-txt">Provider</label>
             <CustomSelect
               options={AUTH_OPTIONS}
               value={settings.authProvider}
               ariaLabel="Auth provider"
               onChange={(val) => void saveSettings({ authProvider: val })}
             />
-            <Button variant="subtle" size="sm" class="cfg-btn" disabled={diagBusy} onClick={triggerDiag}>Re-check</Button>
           </div>
           {diagnostics?.auth && (
             <div class="muted-note mono-meta">
@@ -157,10 +161,7 @@ export function SettingsPanel() {
           <div class="muted-note">
             {diagnostics?.ssh?.usable
               ? `Ready · ${diagnostics.ssh.keys.length} key(s) · max ${diagnostics.ssh.maxConcurrent}`
-              : diagnostics?.ssh?.warning || "Click Re-check to inspect ~/.ssh/ keys."}
-          </div>
-          <div>
-            <Button variant="subtle" size="sm" class="cfg-btn" disabled={diagBusy} onClick={triggerDiag}>Re-check</Button>
+              : diagnostics?.ssh?.warning || "Click refresh above to inspect ~/.ssh/ keys."}
           </div>
         </div>
       );
@@ -177,31 +178,28 @@ export function SettingsPanel() {
           {diagnostics?.auth && !diagnostics.auth.ok && diagnostics.auth.fixHint && (
             <div class="muted-note mono-meta">Fix: {diagnostics.auth.fixHint}</div>
           )}
-          <div>
-            <Button variant="subtle" size="sm" class="cfg-btn" disabled={diagBusy} onClick={triggerDiag}>Re-check</Button>
-          </div>
         </div>
       );
     }
     if (key === "probe") {
       return (
         <div class="cfg-drawer">
-          <div class="field-row">
-            <label>Interval</label>
-            <CustomSelect
-              options={PROBE_INTERVAL_OPTIONS}
-              value={String(settings.probeIntervalSec)}
-              ariaLabel="Probe interval"
-              onChange={(val) => void saveSettings({ probeIntervalSec: Number(val) as ProbeIntervalSec })}
-            />
-            <label class="check-lbl">
-              <input
-                type="checkbox"
-                checked={settings.preferSshProbe}
-                onChange={(e) => void saveSettings({ preferSshProbe: (e.target as HTMLInputElement).checked })}
+          <div class="row-between">
+            <span class="row-gap">
+              <label class="muted xs-txt">Interval</label>
+              <CustomSelect
+                options={PROBE_INTERVAL_OPTIONS}
+                value={String(settings.probeIntervalSec)}
+                ariaLabel="Probe interval"
+                onChange={(val) => void saveSettings({ probeIntervalSec: Number(val) as ProbeIntervalSec })}
               />
+            </span>
+            <FlatCheckbox
+              checked={settings.preferSshProbe}
+              onChange={(checked) => void saveSettings({ preferSshProbe: checked })}
+            >
               SSH-first
-            </label>
+            </FlatCheckbox>
           </div>
         </div>
       );
@@ -209,42 +207,50 @@ export function SettingsPanel() {
     if (key === "guard") {
       return (
         <div class="cfg-drawer">
-          <div class="field-row">
-            <label>Warn &lt;</label>
-            <input
-              type="number"
-              class="input xs num"
-              min={0}
-              step={1}
-              value={settings.lowCcuWarnThreshold}
-              onChange={(e) => {
-                const raw = (e.target as HTMLInputElement).value.trim();
-                if (!raw) return;
-                const val = Number(raw);
-                if (Number.isFinite(val) && val >= 0) void saveSettings({ lowCcuWarnThreshold: val });
-              }}
-            />
-            <label class="check-lbl">
-              <input
-                type="checkbox"
+          <div class="guard-grid">
+            <div class="guard-row">
+              <span>Warn below</span>
+              <span class="row-gap">
+                <input
+                  type="number"
+                  class="input xs num"
+                  min={0}
+                  step={1}
+                  value={settings.lowCcuWarnThreshold}
+                  onChange={(e) => {
+                    const raw = (e.target as HTMLInputElement).value.trim();
+                    if (!raw) return;
+                    const val = Number(raw);
+                    if (Number.isFinite(val) && val >= 0) void saveSettings({ lowCcuWarnThreshold: val });
+                  }}
+                />
+                <span class="muted xs-txt">CCU</span>
+              </span>
+            </div>
+            <div class="guard-row">
+              <FlatCheckbox
                 checked={settings.lowCcuAutoStopEnabled}
-                onChange={(e) => void saveSettings({ lowCcuAutoStopEnabled: (e.target as HTMLInputElement).checked })}
-              />
-              Auto-stop ≤
-            </label>
-            <input
-              type="number"
-              class="input xs num"
-              min={0}
-              step={0.5}
-              value={settings.lowCcuAutoStopThreshold}
-              onChange={(e) => {
-                const raw = (e.target as HTMLInputElement).value.trim();
-                if (!raw) return;
-                const val = Number(raw);
-                if (Number.isFinite(val) && val >= 0) void saveSettings({ lowCcuAutoStopThreshold: val });
-              }}
-            />
+                onChange={(checked) => void saveSettings({ lowCcuAutoStopEnabled: checked })}
+              >
+                Auto-stop at or below
+              </FlatCheckbox>
+              <span class="row-gap">
+                <input
+                  type="number"
+                  class="input xs num"
+                  min={0}
+                  step={0.5}
+                  value={settings.lowCcuAutoStopThreshold}
+                  onChange={(e) => {
+                    const raw = (e.target as HTMLInputElement).value.trim();
+                    if (!raw) return;
+                    const val = Number(raw);
+                    if (Number.isFinite(val) && val >= 0) void saveSettings({ lowCcuAutoStopThreshold: val });
+                  }}
+                />
+                <span class="muted xs-txt">CCU</span>
+              </span>
+            </div>
           </div>
         </div>
       );
@@ -271,7 +277,7 @@ export function SettingsPanel() {
               if (Number.isFinite(val)) void saveSettings({ defaultKeepAliveIntervalMin: Math.min(30, Math.max(2, Math.round(val))) });
             }}
           />
-          <span class="muted">min</span>
+          <span class="muted xs-txt">min</span>
           <input
             type="number"
             class="input xs num"
@@ -286,7 +292,7 @@ export function SettingsPanel() {
               if (Number.isFinite(val)) void saveSettings({ defaultKeepAliveMaxHours: Math.min(24, Math.max(0.5, val)) });
             }}
           />
-          <span class="muted">h max</span>
+          <span class="muted xs-txt">h max</span>
         </div>
       </div>
     );
@@ -311,7 +317,7 @@ export function SettingsPanel() {
               <span class="cfg-row-right">
                 <span class={`cfg-row-val ${r.mono ? "is-mono" : ""}`}>{r.value}</span>
                 <span class="cfg-chev" aria-hidden="true">
-                  <ChevronIcon size={11} dir={open ? "down" : "right"} />
+                  <ChevronIcon size={12} dir={open ? "down" : "right"} />
                 </span>
               </span>
             </button>
@@ -338,9 +344,9 @@ export function SettingsPanel() {
             aria-label="Refresh diagnostics"
           >
             {diagDoneSig.value && !diagRefreshingSig.value ? (
-              <CheckIcon size={13} class="orbit-check-pop" />
+              <CheckIcon size={14} class="orbit-check-pop" />
             ) : (
-              <RefreshIcon size={13} class={diagRefreshingSig.value ? "orbit-spin-smooth" : undefined} />
+              <RefreshIcon size={14} class={diagRefreshingSig.value ? "orbit-spin-smooth" : undefined} />
             )}
           </Button>
         </div>
@@ -352,6 +358,54 @@ export function SettingsPanel() {
           <span>Automation &amp; Guards</span>
         </div>
         {renderGroup(autoRows)}
+      </section>
+
+      <section class="card">
+        <div class="card-head">
+          <span>Workspace &amp; Defaults</span>
+        </div>
+        <div class="cfg-form-grid">
+          <div class="cfg-inline-row">
+            <label class="cfg-inline-lbl">Web URL</label>
+            <input
+              class="input xs grow"
+              placeholder="https://colab.research.google.com/drive/..."
+              value={webUrlDraft}
+              onInput={(e) => setWebUrlDraft((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void saveSettings({ defaultWebUrl: webUrlDraft.trim() }, "Default Web URL saved.");
+              }}
+            />
+            <Button
+              variant="subtle"
+              size="sm"
+              class="cfg-btn"
+              onClick={() => void saveSettings({ defaultWebUrl: webUrlDraft.trim() }, "Default Web URL saved.")}
+            >
+              Save
+            </Button>
+          </div>
+          <div class="cfg-inline-row">
+            <label class="cfg-inline-lbl">Downloads</label>
+            <input
+              class="input xs grow"
+              placeholder="~/Downloads"
+              value={dlDirDraft}
+              onInput={(e) => setDlDirDraft((e.target as HTMLInputElement).value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") void saveSettings({ downloadDir: dlDirDraft.trim() || "~/Downloads" }, "Download folder saved.");
+              }}
+            />
+            <Button
+              variant="subtle"
+              size="sm"
+              class="cfg-btn"
+              onClick={() => void saveSettings({ downloadDir: dlDirDraft.trim() || "~/Downloads" }, "Download folder saved.")}
+            >
+              Save
+            </Button>
+          </div>
+        </div>
       </section>
     </div>
   );

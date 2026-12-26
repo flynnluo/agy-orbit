@@ -70,12 +70,13 @@ pub fn tool_definitions() -> Value {
         {
             "name": "colab_session",
             "title": "Manage Colab session lifecycle",
-            "description": "Allocate (new), stop, interrupt, restart kernel, or configure keep-alive (enabled by default on new/adopted sessions) on Colab runtimes.",
+            "description": "Allocate (new), stop, interrupt, restart kernel, configure keep-alive (enabled by default on new/adopted sessions), adopt browser orphans, watch_web for auto-adoption, or rename sessions.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
-                    "action": { "type": "string", "enum": ["new", "stop", "interrupt", "restart", "keepalive"] },
-                    "name": { "type": "string", "description": "Session name for action=new." },
+                    "action": { "type": "string", "enum": ["new", "stop", "interrupt", "restart", "keepalive", "adopt", "watch_web", "rename"] },
+                    "name": { "type": "string", "description": "Session name for action=new, adopt, or watch_web." },
+                    "new_name": { "type": "string", "description": "New session name for action=rename." },
                     "session_name": { "type": "string" },
                     "endpoint": { "type": "string" },
                     "all": { "type": "boolean", "description": "Stop all billed runtimes (action=stop)." },
@@ -87,6 +88,8 @@ pub fn tool_definitions() -> Value {
                     "mode": { "type": "string", "description": "fallback/queue for action=new; kernel/ssh for action=keepalive." },
                     "poll_interval_sec": { "type": "number" },
                     "max_wait_min": { "type": "number" },
+                    "timeout_sec": { "type": "number", "description": "Watch window seconds for action=watch_web (default 180)." },
+                    "cancel": { "type": "boolean", "description": "Cancel active web watch when action=watch_web." },
                     "wait": { "type": "boolean" },
                     "enabled": { "type": "boolean", "description": "Required semantics for action=keepalive." },
                     "interval_min": { "type": "number" },

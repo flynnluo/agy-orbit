@@ -112,6 +112,16 @@ async def _dispatch_rpc(
         )
     if method == "adopt_orphan":
         return await state.run_io(state.adapter.adopt_orphan, str(params["endpoint"]), params.get("name"))
+    if method == "rename_session":
+        old_name = str(params["oldName"])
+        new_name = str(params["newName"])
+        res = await state.run_io(state.adapter.rename_session, old_name, new_name)
+        if res.get("ok") and old_name != new_name:
+            act = state.actors.pop(old_name, None)
+            if act is not None:
+                act.name = res.get("session", {}).get("name") or new_name.strip()[:48]
+                state.actors[act.name] = act
+        return res
     if method == "get_web_url":
         return await state.run_io(state.adapter.get_web_url, name=params.get("name"), endpoint=params.get("endpoint"))
     if method == "get_history":

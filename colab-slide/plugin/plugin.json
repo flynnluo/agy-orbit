@@ -1,7 +1,7 @@
 {
   "name": "colab-slide",
   "displayName": "Colab Slide",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "logo": "assets/logo.svg",
   "description": "Colab Slide: standalone Rust MCP gateway + slim Python colab_cli shim, Preact slide-drawer & 2-pane split workspace, bidirectional .ipynb editor with SHA-256 conflict protection, reusable hardware/job profiles, dual-mode keep-alive, GPU/TPU fallback/queueing, headless batch jobs, remote files, and streaming Task Card logs for Google Colab.",
   "suggestedPrompts": [

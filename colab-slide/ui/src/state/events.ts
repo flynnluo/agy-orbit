@@ -17,6 +17,7 @@ import {
   type QueueTask,
   type SessionInfo,
   type SlideProfile,
+  type WebWatchState,
 } from "../types";
 import {
   activeSessionSig,
@@ -33,6 +34,8 @@ import {
   ingestOverview,
   loadOverview,
   loadSessionDetail,
+  migrateRenamedSessionCaches,
+  selectSession,
 } from "./overview";
 
 let eventCursor = 0;
@@ -90,6 +93,24 @@ function applyEvent(type: string, payload: unknown): void {
     overviewSig.value = { ...ov, sessions: remaining };
     clearRemovedSessionState(name);
     ensureSelectedSessions();
+    return;
+  }
+  if (type === "session_renamed" && ov) {
+    const { oldName, newName, session } = payload as { oldName: string; newName: string; session: SessionInfo };
+    const sessions = ov.sessions.map((x) => (x.name === oldName ? session : x));
+    if (!sessions.some((x) => x.name === newName)) sessions.push(session);
+    overviewSig.value = { ...ov, sessions };
+    migrateRenamedSessionCaches(oldName, newName);
+    return;
+  }
+  if (type === "web_watch_updated" && ov) {
+    const w = payload as WebWatchState;
+    const prevStatus = ov.webWatch?.status;
+    overviewSig.value = { ...ov, webWatch: w };
+    if (w.status === "adopted" && prevStatus !== "adopted" && w.adoptedSession?.name) {
+      selectSession(w.adoptedSession.name, "primary");
+      showToast(`Auto-adopted ${w.adoptedSession.hardwareLabel} as '${w.adoptedSession.name}'.`, "ok");
+    }
     return;
   }
   if (type === "probe_updated" && ov) {

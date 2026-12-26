@@ -22,7 +22,9 @@ import {
   notebooksSig,
   overviewSig,
   qCandidatesSig,
+  qMaxWaitMinSig,
   qModeSig,
+  qPollSecSig,
   refreshAction,
   registerOverviewFetcher,
   schedulePersistQueueBuilder,
@@ -42,6 +44,8 @@ let queueEffectReady = false;
 effect(() => {
   void qModeSig.value;
   void qCandidatesSig.value;
+  void qPollSecSig.value;
+  void qMaxWaitMinSig.value;
   if (!queueEffectReady) {
     queueEffectReady = true;
     return;
@@ -316,6 +320,36 @@ export async function deleteProfile(id: string): Promise<void> {
 export async function launchProfile(profile: SlideProfile): Promise<void> {
   await callUiAction("queue_create", { profile: profile.id });
   showToast(`Started '${profile.name}'.`);
+}
+
+export async function clearConsole(sessionName: string): Promise<void> {
+  await callUiAction("clear_console", { sessionName });
+  consoleItemsSig.value = { ...consoleItemsSig.value, [sessionName]: [] };
+  showToast("Log cleared.");
+}
+
+export function migrateRenamedSessionCaches(oldName: string, newName: string): void {
+  if (oldName === newName) return;
+  if (activeSessionSig.value === oldName) activeSessionSig.value = newName;
+  if (secondarySessionSig.value === oldName) secondarySessionSig.value = newName;
+  if (oldName in notebooksSig.value) {
+    const next = { ...notebooksSig.value };
+    next[newName] = next[oldName];
+    delete next[oldName];
+    notebooksSig.value = next;
+  }
+  if (oldName in filesBySessionSig.value) {
+    const next = { ...filesBySessionSig.value };
+    next[newName] = next[oldName];
+    delete next[oldName];
+    filesBySessionSig.value = next;
+  }
+  if (oldName in consoleItemsSig.value) {
+    const next = { ...consoleItemsSig.value };
+    next[newName] = next[oldName].map((it) => ({ ...it, sessionName: newName, id: `${newName}-${it.runId}` }));
+    delete next[oldName];
+    consoleItemsSig.value = next;
+  }
 }
 
 registerOverviewFetcher(fetchOverview);

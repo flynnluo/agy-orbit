@@ -131,6 +131,12 @@ export function hydrateQueueBuilder(settings?: MonitorSettings): void {
   try {
     queueHydrated = true;
     qModeSig.value = qb.mode === "queue" ? "queue" : "fallback";
+    if (typeof qb.pollIntervalSec === "number" && Number.isFinite(qb.pollIntervalSec)) {
+      qPollSecSig.value = Math.min(300, Math.max(10, Math.round(qb.pollIntervalSec)));
+    }
+    if (typeof qb.maxWaitMin === "number" && Number.isFinite(qb.maxWaitMin)) {
+      qMaxWaitMinSig.value = Math.min(360, Math.max(1, Math.round(qb.maxWaitMin)));
+    }
     if (Array.isArray(qb.candidates) && qb.candidates.length > 0) {
       qCandidatesSig.value = qb.candidates;
     }
@@ -146,8 +152,10 @@ export function schedulePersistQueueBuilder(): void {
     queuePersistTimer = null;
     const mode = qModeSig.value;
     const candidates = qCandidatesSig.value;
+    const pollIntervalSec = qPollSecSig.value;
+    const maxWaitMin = qMaxWaitMinSig.value;
     void callUiAction<{ settings: MonitorSettings }>("settings_update", {
-      patch: { queueBuilder: { mode, candidates } },
+      patch: { queueBuilder: { mode, candidates, pollIntervalSec, maxWaitMin } },
     })
       .then((res) => {
         const ov = overviewSig.value;
