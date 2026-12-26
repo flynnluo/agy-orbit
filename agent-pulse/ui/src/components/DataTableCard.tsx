@@ -28,6 +28,7 @@ import { AgentIcon, UiIcon } from "../icons";
 import {
   aggSort,
   agentFilter,
+  chartCollapsed,
   colDragging,
   colOrder,
   colsOpen,
@@ -128,12 +129,51 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
   const isCompact = compactLayout.value;
   const wrapRef = useRef<HTMLDivElement>(null);
   const popListRef = useRef<HTMLDivElement>(null);
+  const thumbYRef = useRef<HTMLDivElement>(null);
+  const thumbXRef = useRef<HTMLDivElement>(null);
   const [hasLeft, setHasLeft] = useState(false);
   const [hasRight, setHasRight] = useState(false);
   const [draggingColId, setDraggingColId] = useState<string | null>(null);
 
   const suppressPopClickRef = useRef(false);
   const cleanupDragRef = useRef<(() => void) | null>(null);
+  const lastScrollRef = useRef({ left: 0, top: 0 });
+  const scrollTimersRef = useRef<{ x: number | null; y: number | null }>({ x: null, y: null });
+  const chartExtraRef = useRef(0);
+
+  const syncChartSnap = () => {
+    const el = wrapRef.current;
+    const body = el?.closest<HTMLElement>(".ap-body");
+    if (!body) return;
+    if (!el || chartCollapsed.value) {
+      if (chartExtraRef.current !== 0) {
+        chartExtraRef.current = 0;
+        body.style.setProperty("--ap-chart-extra", "0px");
+      }
+      return;
+    }
+    if (el.scrollHeight <= el.clientHeight + 2) return;
+    const thead = el.querySelector<HTMLElement>("thead");
+    const firstRow = el.querySelector<HTMLElement>("tbody tr.data-row");
+    if (!thead || !firstRow) return;
+    const headH = thead.offsetHeight;
+    const rowH = firstRow.offsetHeight;
+    if (rowH < 20) return;
+    const naturalH = el.clientHeight + chartExtraRef.current;
+    const avail = naturalH - headH;
+    if (avail < rowH) {
+      if (chartExtraRef.current !== 0) {
+        chartExtraRef.current = 0;
+        body.style.setProperty("--ap-chart-extra", "0px");
+      }
+      return;
+    }
+    const nextExtra = (avail + 1) % rowH;
+    if (nextExtra !== chartExtraRef.current) {
+      chartExtraRef.current = nextExtra;
+      body.style.setProperty("--ap-chart-extra", `${nextExtra}px`);
+    }
+  };
 
   const updateFades = () => {
     const el = wrapRef.current;
@@ -144,10 +184,56 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
     setHasRight(max > 2 && el.scrollLeft < max - 2);
   };
 
+  const onTableScroll = () => {
+    updateFades();
+    const el = wrapRef.current;
+    if (!el) return;
+    const dx = Math.abs(el.scrollLeft - lastScrollRef.current.left);
+    const dy = Math.abs(el.scrollTop - lastScrollRef.current.top);
+    lastScrollRef.current = { left: el.scrollLeft, top: el.scrollTop };
+    const pad = 4;
+    if (dx > 0.5 && el.scrollWidth > el.clientWidth + 2) {
+      const thumbX = thumbXRef.current;
+      if (thumbX) {
+        const trackW = Math.max(0, el.clientWidth - pad * 2);
+        const thumbW = Math.max(28, Math.min(trackW, Math.round((el.clientWidth / el.scrollWidth) * trackW)));
+        const maxX = el.scrollWidth - el.clientWidth;
+        const offsetX = pad + Math.round((el.scrollLeft / maxX) * Math.max(0, trackW - thumbW));
+        thumbX.style.width = `${thumbW}px`;
+        thumbX.style.transform = `translateX(${offsetX}px)`;
+        thumbX.classList.add("is-visible");
+        if (scrollTimersRef.current.x !== null) window.clearTimeout(scrollTimersRef.current.x);
+        scrollTimersRef.current.x = window.setTimeout(() => {
+          thumbX.classList.remove("is-visible");
+          scrollTimersRef.current.x = null;
+        }, 700);
+      }
+    }
+    if (dy > 0.5 && el.scrollHeight > el.clientHeight + 2) {
+      const thumbY = thumbYRef.current;
+      if (thumbY) {
+        const trackH = Math.max(0, el.clientHeight - pad * 2);
+        const thumbH = Math.max(24, Math.min(trackH, Math.round((el.clientHeight / el.scrollHeight) * trackH)));
+        const maxY = el.scrollHeight - el.clientHeight;
+        const offsetY = pad + Math.round((el.scrollTop / maxY) * Math.max(0, trackH - thumbH));
+        thumbY.style.height = `${thumbH}px`;
+        thumbY.style.transform = `translateY(${offsetY}px)`;
+        thumbY.classList.add("is-visible");
+        if (scrollTimersRef.current.y !== null) window.clearTimeout(scrollTimersRef.current.y);
+        scrollTimersRef.current.y = window.setTimeout(() => {
+          thumbY.classList.remove("is-visible");
+          scrollTimersRef.current.y = null;
+        }, 700);
+      }
+    }
+  };
+
   useEffect(() => {
     return () => {
       cleanupDragRef.current?.();
       colDragging.value = false;
+      if (scrollTimersRef.current.x !== null) window.clearTimeout(scrollTimersRef.current.x);
+      if (scrollTimersRef.current.y !== null) window.clearTimeout(scrollTimersRef.current.y);
     };
   }, []);
 
@@ -194,18 +280,29 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
     const el = wrapRef.current;
     if (!el) return;
     updateFades();
+    syncChartSnap();
     if (typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => updateFades());
+    const ro = new ResizeObserver(() => {
+      updateFades();
+      syncChartSnap();
+    });
     ro.observe(el);
     return () => ro.disconnect();
   }, [activeTab, logsLen > 0, aggRows.length > 0]);
 
   useEffect(() => {
     updateFades();
-  }, [activeTab, curPage, logsLen, modelsLen, providersLen, visibleCols.value, colOrder.value]);
+    syncChartSnap();
+  }, [activeTab, curPage, logsLen, modelsLen, providersLen, visibleCols.value, colOrder.value, chartCollapsed.value]);
 
   useEffect(() => {
-    if (wrapRef.current) wrapRef.current.scrollTop = 0;
+    const el = wrapRef.current;
+    if (el) {
+      el.scrollTop = 0;
+      lastScrollRef.current = { left: el.scrollLeft, top: 0 };
+    }
+    thumbXRef.current?.classList.remove("is-visible");
+    thumbYRef.current?.classList.remove("is-visible");
   }, [activeTab, curPage, curRange, curAgent, curModel, curSub, curSession, curBucket]);
 
   useEffect(() => {
@@ -892,7 +989,7 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
             </div>
             <div class="ap-pop-stack">
               <div class="ap-pop-card ap-cols-list-card">
-                <div ref={popListRef} class="ap-col-list">
+                <div ref={popListRef} class={`ap-col-list${draggingColId ? " is-reordering" : ""}`}>
                   {orderedColDefs.map((c) => {
                     const checked = visSet.has(c.id);
                     const isDragSrc = draggingColId === c.id;
@@ -928,7 +1025,6 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
                             class="ap-col-grip"
                             role="button"
                             tabIndex={-1}
-                            title={`Drag to reorder ${c.label}`}
                             aria-label={`Drag to reorder ${c.label}`}
                             onPointerDown={(e) =>
                               startPopoverRowPointer(e as unknown as PointerEvent, c.id, false, true)
@@ -985,7 +1081,7 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
           <div class="orbit-empty">No requests in this window.</div>
         ) : (
           <div class={`ap-table-shell${hasLeft ? " has-left" : ""}${hasRight ? " has-right" : ""}`}>
-            <div ref={wrapRef} class="ap-table-wrap" onScroll={updateFades}>
+            <div ref={wrapRef} class="ap-table-wrap" onScroll={onTableScroll}>
               <table class="ap-table">
                 <thead>
                   <tr>{activeCols.map((c) => renderTh(c))}</tr>
@@ -1015,13 +1111,15 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
                 </tbody>
               </table>
             </div>
+            <div ref={thumbYRef} class="ap-scroll-thumb ap-scroll-thumb--y" aria-hidden="true" />
+            <div ref={thumbXRef} class="ap-scroll-thumb ap-scroll-thumb--x" aria-hidden="true" />
           </div>
         )
       ) : aggRows.length === 0 ? (
         <div class="orbit-empty">No data in this window.</div>
       ) : (
         <div class={`ap-table-shell${hasLeft ? " has-left" : ""}${hasRight ? " has-right" : ""}`}>
-          <div ref={wrapRef} class="ap-table-wrap" onScroll={updateFades}>
+          <div ref={wrapRef} class="ap-table-wrap" onScroll={onTableScroll}>
             <table class="ap-table">
               <thead>
                 <tr>{activeCols.map((c) => renderTh(c))}</tr>
@@ -1053,6 +1151,8 @@ export function DataTableCard({ payload }: { payload: DashboardPayload }) {
               </tbody>
             </table>
           </div>
+          <div ref={thumbYRef} class="ap-scroll-thumb ap-scroll-thumb--y" aria-hidden="true" />
+          <div ref={thumbXRef} class="ap-scroll-thumb ap-scroll-thumb--x" aria-hidden="true" />
         </div>
       )}
 

@@ -4,8 +4,34 @@
 *::before,
 *::after {
   box-sizing: border-box;
-  scrollbar-width: thin;
-  scrollbar-color: var(--agy-scroll-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: transparent;
+  border: 1px solid transparent;
+  background-clip: content-box;
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--agy-fg-3);
+  background-clip: content-box;
+}
+
+.orbit-popover:hover::-webkit-scrollbar-thumb,
+.orbit-select-menu:hover::-webkit-scrollbar-thumb {
+  background: var(--agy-scroll-thumb);
+  background-clip: content-box;
 }
 
 html,
@@ -192,8 +218,8 @@ pre {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: 40px;
-  padding: 6px 12px;
+  min-height: 38px;
+  padding: 5px 12px;
   background: var(--agy-bg);
   border-bottom: 1px solid var(--agy-border);
 }

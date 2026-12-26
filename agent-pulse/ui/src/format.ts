@@ -97,6 +97,16 @@ export const fmtTtft = (ms: number | null, est: boolean): string =>
 export const fmtAgo = (tsMs: number | null): string =>
   formatRelativeAge(tsMs, { prefix: "Synced ", empty: "Not synced", justNowSec: 10 });
 
+export const fmtAgoCompact = (tsMs: number | null): string | null => {
+  if (!tsMs) return null;
+  const sec = Math.max(0, Math.floor((Date.now() - tsMs) / 1000));
+  if (sec < 10) return "now";
+  if (sec < 60) return `${sec}s`;
+  const min = Math.floor(sec / 60);
+  if (min < 60) return `${min}m`;
+  return `${Math.floor(min / 60)}h`;
+};
+
 export const shortenHomePath = (path: string): string =>
   path.replace(/^\/(?:Users|home)\/[^/]+(?=\/|$)/, "~");
 

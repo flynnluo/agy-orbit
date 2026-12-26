@@ -49,26 +49,6 @@ export function SharedSvgDefs() {
   );
 }
 
-export function BrandPulseIcon({ size = 18 }: { size?: number }) {
-  return (
-    <svg width={size} height={size} viewBox="0 0 64 64" fill="none" aria-hidden="true">
-      <defs>
-        <linearGradient id="ap-brand-grad" x1="8" y1="32" x2="56" y2="32" gradientUnits="userSpaceOnUse">
-          <stop offset="0%" stop-color="#3B82F6" />
-          <stop offset="100%" stop-color="#22D3EE" />
-        </linearGradient>
-      </defs>
-      <path
-        d="M 8 33 H 18 L 24.5 18 L 33 46 L 41 25 L 46 33 H 56"
-        stroke="url(#ap-brand-grad)"
-        stroke-width="6.5"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-      />
-    </svg>
-  );
-}
-
 export function AgentIcon({ slug, size = 14 }: { slug: AgentSlug; size?: number }) {
   if (slug === "pi") {
     return (
@@ -131,6 +111,7 @@ export type UiIconKind =
   | "lock"
   | "copy"
   | "filter"
+  | "more"
   | "sortAsc"
   | "sortDesc";
 
@@ -204,6 +185,13 @@ export function UiIcon({
         </>
       )}
       {kind === "filter" && <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />}
+      {kind === "more" && (
+        <g fill="currentColor" stroke="none">
+          <circle cx="5.5" cy="12" r="1.65" />
+          <circle cx="12" cy="12" r="1.65" />
+          <circle cx="18.5" cy="12" r="1.65" />
+        </g>
+      )}
       {kind === "sortAsc" && <path d="M12 19V5M6 11l6-6 6 6" />}
       {kind === "sortDesc" && <path d="M12 5v14M6 13l6 6 6-6" />}
     </svg>
