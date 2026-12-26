@@ -44,10 +44,10 @@ pub struct Actions {
 impl Default for Actions {
     fn default() -> Self {
         Self {
-            strict1: "随下批 tool call 按 format 输出单行自然进展（遇关键节点可升格为 > **Label**）；勿只回文字".to_owned(),
-            strict2: "立即随下批 tool call 按 format 输出阶段汇报，勿跳过（每项 1 短句，无标题/空行）；勿只回文字".to_owned(),
-            soft1: "若已汇报则忽略；未汇报则随下批 tool call 按 format 输出单行自然进展（遇关键节点可升格为 > **Label**）；勿只回文字".to_owned(),
-            soft2: "若已汇报则忽略；未汇报则立即随下批 tool call 按 format 输出阶段汇报，勿跳过（每项 1 短句，无标题/空行）；勿只回文字".to_owned(),
+            strict1: "随下批 tool call 按 format 输出单行实质进展（句尾无句号；遇关键节点可升格为 > **Label** · 主题）；勿只回文字".to_owned(),
+            strict2: "立即随下批 tool call 按 format 输出阶段汇报，勿跳过（2~3 项短句，非末行尾带 \\ 硬换行，无空行）；勿只回文字".to_owned(),
+            soft1: "若已汇报则忽略；未汇报则随下批 tool call 按 format 输出单行实质进展（句尾无句号；遇关键节点可升格为 > **Label** · 主题）；勿只回文字".to_owned(),
+            soft2: "若已汇报则忽略；未汇报则立即随下批 tool call 按 format 输出阶段汇报，勿跳过（2~3 项短句，非末行尾带 \\ 硬换行，无空行）；勿只回文字".to_owned(),
         }
     }
 }
@@ -95,8 +95,8 @@ impl Default for Config {
             strict_models: vec!["gemini".to_owned()],
             interactive_tools: vec!["ask_question".to_owned(), "ask_custom_permission".to_owned()],
             events_max_bytes: 2_097_152,
-            format_line: "> › <一句自然进展>".to_owned(),
-            format: "> **<English Label>**\n> - Done: <事实>\n> - Finding: <可选>\n> - Blocker: <仅阻塞>\n> - Next: <动作>".to_owned(),
+            format_line: "> <一句自然进展>".to_owned(),
+            format: "> **<English Label>** · <短主题>\\\n> &ensp;• Done: <事实>\\\n> &ensp;• Finding: <可选>\\\n> &ensp;• Blocker: <仅阻塞>\\\n> &ensp;• Next: <动作>".to_owned(),
             actions: Actions::default(),
         }
     }
