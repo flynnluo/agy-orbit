@@ -1,6 +1,6 @@
 <h3>agy-orbit</h3>
 
-<sub>Zero-coupling standalone plugins for Antigravity, paired with a self-contained Rust manager (<code>./orbit</code>) and shared native UI spec (<a href="spec/README.md"><code>spec/</code></a>).</sub>
+<sub>Zero-coupling standalone plugins for Antigravity, managed by <code>./orbit</code> with a shared native UI spec in <a href="spec/README.md"><code>spec/</code></a>.</sub>
 
 <p>
 <a href="https://github.com/flynnluo/agy-orbit/tags"><img alt="Release v0.2.0" src="https://img.shields.io/badge/release-v0.2.0-0f172a?style=flat-square" /></a>
@@ -11,14 +11,14 @@
 <h4>Plugins</h4>
 
 | Plugin | Version | Footprint | Scope |
-| :--- | :--- | :--- | :--- |
-| [`agy-nudge`](agy-nudge/) | `v0.1.0` | `458K` bin | `PreInvocation` anti-silence progress nudges & diagnostics CLI |
-| [`agent-pulse`](agent-pulse/) | `v0.2.0` | `849K` bin · `118K` UI | Local token, cost, cache-hit & TTFT/TPS telemetry MCP App |
-| [`colab-slide`](colab-slide/) | `v0.1.0` | `1.1M` bin · `171K` UI | Google Colab `.ipynb` sync, GPU/TPU queue & batch-job MCP App |
+| :--- | :---: | :--- | :--- |
+| [**agy&#8209;nudge**](agy-nudge/) | `v0.1.0` | `458K`&nbsp;bin | Anti-silence progress hook &amp; CLI |
+| [**agent&#8209;pulse**](agent-pulse/) | `v0.2.0` | `849K`&nbsp;+&nbsp;`118K`&nbsp;UI | Local token, cost &amp; TTFT/TPS telemetry |
+| [**colab&#8209;slide**](colab-slide/) | `v0.1.0` | `1.1M`&nbsp;+&nbsp;`171K`&nbsp;UI | Colab `.ipynb` sync, GPU/TPU queue &amp; jobs |
 
-- **`agy-nudge`** — Tracks per-call active execution time while filtering non-UI subagent sessions (`no_ui_session`) and interactive waits (`ask_question`, `ask_custom_permission`); ships a blockquote progress contract (`> <progress>` / `> **Label** · <topic>`) and `agy-nudge status [--json]`.
-- **`agent-pulse`** — Read-only `libsqlite3` WAL engine across `agy`, `pi`, `codex`, and `opencode` with Huber-RLS kinetics, embedded `schema/pricing.json`, `open_dashboard` / `ui_query`, and `sync`/`statusline`/`maintain` CLI. The `v0.2.0` UI adds unified dual capsules (`Tokens/Cost` + `All/Main/Sub`), 3-state column sorting, popover live column drag-reordering (`Columns & order`), `sessionFilter` slicing, top-right `sub` micro-badges, and hairline inline detail cards.
-- **`colab-slide`** — Single-writer Rust engine (`0o700`/`0o600` store) with SHA-256 `.ipynb` v4 sync, configurable SSH telemetry, dual-mode keep-alive, and queue/job schedulers over a stateless Python `colab_cli` shim (`7` model-visible + `4` app-only MCP tools).
+- **agy-nudge** — Tracks per-call active execution time while skipping non-UI subagent sessions and interactive waits; enforces a blockquote progress format and exposes `agy-nudge status [--json]`.
+- **agent-pulse** — Read-only `libsqlite3` WAL engine across Antigravity, Pi, Codex, and OpenCode with Huber-RLS kinetics, `open_dashboard`, and CLI tools. In v0.2.0: dual chart capsules, 3-state sorting, live drag-reorder columns, `sessionFilter` slicing, `sub` micro-badges, and hairline detail cards.
+- **colab-slide** — Single-writer Rust engine with SHA-256 `.ipynb` sync, SSH telemetry, dual-mode keep-alive, and queue/job schedulers over a stateless Python `colab_cli` shim (7 model-visible and 4 app-only MCP tools).
 
 <h4>Quick Start</h4>
 
