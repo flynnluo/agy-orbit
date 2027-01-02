@@ -1,0 +1,15 @@
+{
+  "name": "agy-nudge",
+  "displayName": "Agy Nudge",
+  "version": "0.0.0",
+  "logo": "assets/logo.svg",
+  "description": "Lean, ultra-low-latency Rust PreInvocation anti-silence hook for Antigravity: quiet-fuse cadence, context-aware 1-line nudges, silent circuit breaker, and status/tail/doctor/prune CLI diagnostics.",
+  "author": {
+    "name": "Flynn",
+    "url": "https://github.com/flynnluo"
+  },
+  "suggestedPrompts": [
+    "Run agy-nudge status to inspect events, triggers, models, and latency",
+    "Tune agy-nudge thresholds in settings.json"
+  ]
+}

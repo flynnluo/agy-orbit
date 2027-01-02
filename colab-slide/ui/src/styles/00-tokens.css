@@ -1,0 +1,432 @@
+/* Colab Slide base design tokens & optical motion primitives.
+ * Owned by colab-slide; customize freely without cross-plugin coupling.
+ */
+
+:root {
+  color-scheme: light dark;
+
+  /* Surfaces — Seamless Native Antigravity Obsidian Elevation */
+  --bg-primary: var(--color-background-primary, light-dark(#ffffff, #0f1115));
+  --bg-secondary: var(--color-background-secondary, light-dark(#f6f7f9, #15181e));
+  --bg-tertiary: var(--color-background-tertiary, light-dark(#eceff3, #1d212a));
+  --bg-inverse: var(--color-background-inverse, light-dark(#181a1f, #f2f4f8));
+
+  /* Floating Glass Surfaces (popovers, command palette, toasts, sticky headers) */
+  --surface-glass: color-mix(in srgb, var(--bg-primary) 92%, transparent);
+  --surface-glass-strong: color-mix(in srgb, var(--bg-primary) 94%, transparent);
+  --blur-glass: 12px;
+
+  /* Refined Primary Accent (replaces glaring pure-white fills in dark mode) */
+  --accent-solid: light-dark(#2563eb, #3b82f6);
+  --accent-solid-hover: light-dark(#1d4ed8, #4f8ff7);
+  --accent-solid-fg: #f8fafc;
+  --accent-tint: light-dark(rgba(37, 99, 235, 0.1), rgba(59, 130, 246, 0.16));
+
+  /* Semantic Surface Tints */
+  --bg-info: var(
+    --color-background-info,
+    light-dark(rgba(37, 99, 235, 0.08), rgba(96, 165, 250, 0.14))
+  );
+  --bg-success: var(
+    --color-background-success,
+    light-dark(rgba(21, 128, 61, 0.09), rgba(74, 222, 128, 0.14))
+  );
+  --bg-warning: var(
+    --color-background-warning,
+    light-dark(rgba(180, 83, 9, 0.1), rgba(251, 191, 36, 0.14))
+  );
+  --bg-danger: var(
+    --color-background-danger,
+    light-dark(rgba(220, 38, 38, 0.09), rgba(248, 113, 113, 0.14))
+  );
+
+  /* Text — Calibrated 3-Tier Luminance (dynamic contrast across custom host themes) */
+  --text-primary: var(--color-text-primary, light-dark(#161920, #f3f5f8));
+  --text-prose: color-mix(in srgb, var(--text-primary) 84%, var(--bg-primary));
+  --text-secondary: color-mix(in srgb, var(--text-primary) 74%, var(--bg-primary));
+  --text-tertiary: color-mix(in srgb, var(--text-primary) 58%, var(--bg-primary));
+  --text-inverse: var(--color-text-inverse, light-dark(#ffffff, #121418));
+  --text-info: var(--color-text-info, light-dark(#2563eb, #60a5fa));
+  --text-success: var(--color-text-success, light-dark(#15803d, #4ade80));
+  --text-warning: var(--color-text-warning, light-dark(#b45309, #fbbf24));
+  --text-danger: var(--color-text-danger, light-dark(#dc2626, #f87171));
+
+  /* Borders & Focus Ring */
+  --border-primary: var(
+    --color-border-primary,
+    light-dark(rgba(15, 23, 42, 0.13), rgba(255, 255, 255, 0.12))
+  );
+  --border-secondary: var(
+    --color-border-secondary,
+    light-dark(rgba(15, 23, 42, 0.075), rgba(255, 255, 255, 0.065))
+  );
+  --ring-primary: var(--color-ring-primary, light-dark(#2563eb, #60a5fa));
+  --scroll-thumb: color-mix(in srgb, var(--text-primary) 17%, transparent);
+  --scroll-thumb-hover: color-mix(in srgb, var(--text-primary) 32%, transparent);
+
+  /* Typography */
+  --font-ui: var(
+    --font-sans,
+    -apple-system, BlinkMacSystemFont, "Inter", "SF Pro Text", "Segoe UI",
+    "PingFang SC", "Hiragino Sans GB", Roboto, sans-serif
+  );
+  --font-code: var(
+    --font-mono,
+    ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace
+  );
+
+  /* 4-Tier Comfortable Typographic Scale (+ micro floor) */
+  --fs-prose: 13.5px;
+  --fs-ui: 13px;
+  --fs-sm: 12px;
+  --fs-xs: 11.5px;
+  --fs-micro: 11px;
+
+  /* 8-Token Semantic Syntax Highlighting Palette */
+  --syn-keyword: light-dark(#7c3aed, #c084fc);
+  --syn-string: light-dark(#15803d, #86efac);
+  --syn-number: light-dark(#b45309, #fdba74);
+  --syn-comment: light-dark(#64748b, #6b7280);
+  --syn-func: light-dark(#1d4ed8, #93c5fd);
+  --syn-type: light-dark(#0f766e, #5eead4);
+  --syn-attr: light-dark(#be185d, #f9a8d4);
+  --syn-op: light-dark(#475569, #94a3b8);
+
+  /* 7-State Traffic-Light Semantic LED Palette (Motion = Energy, Color = Meaning) */
+  --led-green: light-dark(#16a34a, #4ade80);
+  --led-cyan: light-dark(#0284c7, #38bdf8);
+  --led-violet: light-dark(#7c3aed, #a78bfa);
+  --led-yellow: light-dark(#ca8a04, #facc15);
+  --led-orange: light-dark(#ea580c, #fb923c);
+  --led-red: light-dark(#dc2626, #f87171);
+  --led-slate: light-dark(#94a3b8, #64748b);
+
+  /* Geometry & Radii */
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+
+  /* Elevation Shadows (color-only light-dark() so CSS box-shadow remains valid) */
+  --shadow-soft: 0 1px 2px light-dark(rgba(15, 23, 42, 0.05), rgba(0, 0, 0, 0.3));
+  --shadow-thumb: 0 1px 2px light-dark(rgba(15, 23, 42, 0.08), rgba(0, 0, 0, 0.36));
+  --shadow-popover: 0 8px 24px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.45));
+  --shadow-popover-up: 0 -8px 24px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.45));
+  --shadow-sheet: -8px 0 24px light-dark(rgba(15, 23, 42, 0.12), rgba(0, 0, 0, 0.35));
+
+  /* Motion Curves, Durations & Tactile Press Scales */
+  --ease-spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-arrive: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-snap: cubic-bezier(0.2, 0, 0, 1);
+  --ease-hover: ease;
+  --dur-fast: 120ms;
+  --dur-view: 170ms;
+  --dur-close: 115ms;
+  --dur-spin: 650ms;
+  --dur-shimmer: 1.35s;
+  --press-icon: 0.94;
+  --press-card: 0.985;
+}
+
+html[data-theme="light"],
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
+html[data-theme="dark"],
+:root[data-theme="dark"] {
+  color-scheme: dark;
+}
+
+/* Zero-flash boot reveal */
+html[data-boot="pending"] #root {
+  opacity: 0;
+  pointer-events: none;
+}
+html[data-boot="ready"] #root {
+  opacity: 1;
+}
+
+/* ============================================================================
+ * Shared 7-State Semantic Status LED (GPU-composited breathing / pulse / ring)
+ * ============================================================================ */
+
+.cs-led {
+  position: relative;
+  display: inline-block;
+  border-radius: 50%;
+  flex-shrink: 0;
+  transition:
+    background-color 420ms ease,
+    box-shadow 420ms ease,
+    opacity 320ms ease;
+}
+
+.cs-led-sm {
+  width: 7px;
+  height: 7px;
+}
+
+.cs-led-md {
+  width: 8px;
+  height: 8px;
+}
+
+.cs-led::after {
+  content: "";
+  position: absolute;
+  inset: -3px;
+  border-radius: 50%;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.cs-led.is-thinking {
+  background: var(--led-yellow);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--led-yellow) 50%, transparent);
+  animation: cs-led-breathe 1.9s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cs-led.is-tooling {
+  background: var(--led-violet);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--led-violet) 55%, transparent);
+  animation: cs-led-pulse-beat 1.25s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+.cs-led.is-streaming {
+  background: var(--led-cyan);
+  box-shadow: 0 0 8px color-mix(in srgb, var(--led-cyan) 68%, transparent);
+}
+
+.cs-led.is-streaming::after {
+  border: 1.5px solid var(--led-cyan);
+  animation: cs-led-ring 1.15s var(--ease-arrive) infinite;
+  will-change: transform, opacity;
+}
+
+.cs-led.is-idle {
+  background: var(--led-green);
+  opacity: 0.94;
+}
+
+.cs-led.is-aborted {
+  background: var(--led-orange);
+  opacity: 0.94;
+}
+
+.cs-led.is-error {
+  background: var(--led-red);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--led-red) 55%, transparent);
+}
+
+.cs-led.is-hibernated {
+  background: var(--led-slate);
+  opacity: 0.55;
+}
+
+/* ============================================================================
+ * Shared Compositor-Only Keyframes
+ * ============================================================================ */
+
+@keyframes cs-led-breathe {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.52;
+    transform: scale(0.84);
+  }
+}
+
+@keyframes cs-led-pulse-beat {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  28% {
+    opacity: 0.62;
+    transform: scale(0.82);
+  }
+  56% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
+}
+
+@keyframes cs-led-ring {
+  0% {
+    opacity: 0.8;
+    transform: scale(0.65);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(1.95);
+  }
+}
+
+@keyframes cs-view-enter {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cs-pop-in {
+  from {
+    opacity: 0;
+    transform: translateY(-3px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes cs-pop-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes cs-pop-out {
+  from {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+  to {
+    opacity: 0;
+    transform: translateY(-2px) scale(0.985);
+  }
+}
+
+@keyframes cs-toast-in {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -6px);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+}
+
+@keyframes cs-toast-out {
+  from {
+    opacity: 1;
+    transform: translate(-50%, 0);
+  }
+  to {
+    opacity: 0;
+    transform: translate(-50%, -4px);
+  }
+}
+
+@keyframes cs-del-pop {
+  from {
+    opacity: 0.4;
+    transform: translateX(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes cs-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+@keyframes cs-slide-in-right {
+  from {
+    opacity: 0.94;
+    transform: translateX(18px);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0);
+  }
+}
+
+@keyframes cs-slide-out-right {
+  to {
+    opacity: 0;
+    transform: translateX(14px);
+  }
+}
+
+@keyframes cs-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes cs-check-pop {
+  0% {
+    opacity: 0;
+    transform: scale(0.8);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes cs-fade-in {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes cs-fade-out {
+  to {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+  .cs-led,
+  .cs-led::after {
+    animation: none !important;
+    will-change: auto;
+  }
+  .cs-spin-smooth {
+    animation: cs-fade-in 1.2s ease-in-out infinite alternate !important;
+    animation-duration: 1.2s !important;
+    animation-iteration-count: infinite !important;
+  }
+}

@@ -1,0 +1,558 @@
+/* Colab Slide base surfaces & component primitives */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--cs-scroll-thumb) transparent;
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track,
+::-webkit-scrollbar-corner {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--cs-scroll-thumb);
+  border-radius: 999px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: var(--cs-scroll-thumb-hover);
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  background: var(--bg-primary);
+  color: var(--text-primary);
+  font-family: var(--font-ui);
+  font-size: var(--fs-ui);
+  line-height: 1.45;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+  overflow: hidden;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+code,
+pre {
+  font-family: var(--font-code);
+}
+
+/* Smooth Asymmetric CSS Grid-Rows Accordion (Pi Slice grammar) */
+.cs-collapse {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition:
+    grid-template-rows var(--dur-close) var(--ease-snap),
+    opacity var(--dur-close) ease;
+}
+
+.cs-collapse.is-open {
+  grid-template-rows: 1fr;
+  opacity: 1;
+  transition:
+    grid-template-rows var(--dur-view) var(--ease-arrive),
+    opacity var(--dur-view) ease;
+}
+
+.cs-collapse > .cs-collapse-inner {
+  overflow: hidden;
+  min-height: 0;
+  visibility: hidden;
+  transition: visibility 0s linear var(--dur-close);
+}
+
+.cs-collapse.is-open > .cs-collapse-inner {
+  visibility: visible;
+  transition-delay: 0s;
+}
+
+/* Unified In-Place Delete / Danger Confirmation: [✕] [Confirm] */
+.cs-del-confirm {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  flex-shrink: 0;
+  animation: cs-del-pop var(--dur-fast) var(--ease-spring) both;
+}
+
+.cs-del-cancel {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border-radius: var(--radius-sm);
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-tertiary);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+.cs-del-cancel:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+.cs-del-cancel:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cs-del-pill {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  border: 1px solid color-mix(in srgb, var(--led-red) 44%, transparent);
+  background: color-mix(in srgb, var(--led-red) 14%, transparent);
+  color: var(--led-red);
+  font-size: var(--fs-xs);
+  font-weight: 600;
+  line-height: 1;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring);
+}
+.cs-del-pill:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--led-red) 24%, transparent);
+  border-color: color-mix(in srgb, var(--led-red) 60%, transparent);
+}
+.cs-del-pill:active:not(:disabled) {
+  transform: scale(0.94);
+}
+.cs-del-pill:disabled,
+.cs-del-cancel:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.cs-flat-bar {
+  background: var(--bg-primary);
+  border-color: var(--border-secondary);
+}
+
+.cs-flat-drawer {
+  background: var(--bg-primary);
+  border: 1px solid var(--border-primary);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-sheet);
+  overflow: hidden;
+}
+
+.cs-flat-scrim {
+  background: var(--cs-scrim);
+}
+
+.cs-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 7px;
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  background: transparent;
+  color: var(--text-secondary);
+  padding: 0 10px;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease,
+    color var(--dur-fast) ease,
+    transform var(--dur-fast) var(--ease-spring),
+    opacity var(--dur-fast) ease;
+}
+
+.cs-btn--sm {
+  height: 28px;
+  font-size: var(--fs-sm);
+  padding: 0 9px;
+  border-radius: 7px;
+}
+
+.cs-btn--xs {
+  height: 24px;
+  font-size: var(--fs-xs);
+  padding: 0 8px;
+  border-radius: var(--radius-sm);
+}
+
+.cs-btn--icon {
+  padding: 0;
+  width: 28px;
+  height: 28px;
+}
+
+.cs-btn--icon.cs-btn--xs {
+  padding: 0;
+  width: 24px;
+  height: 24px;
+}
+
+.cs-btn:active:not(:disabled) {
+  transform: scale(0.96);
+}
+
+.cs-btn--icon:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.cs-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cs-btn:focus-visible,
+.cs-tab:focus-visible,
+.cs-select-trigger:focus-visible {
+  outline: 2px solid var(--ring-primary);
+  outline-offset: 1px;
+}
+
+.cs-btn--ghost:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  color: var(--text-primary);
+}
+
+.cs-btn.is-active {
+  background: var(--accent-tint);
+  color: var(--text-info);
+  border-color: color-mix(in srgb, var(--accent-solid) 38%, transparent);
+}
+
+.cs-btn.is-danger {
+  color: var(--led-red);
+}
+.cs-btn.is-danger:hover:not(:disabled) {
+  background: var(--bg-danger);
+}
+
+.cs-btn.is-warn {
+  color: var(--led-orange);
+}
+.cs-btn.is-warn:hover:not(:disabled) {
+  background: var(--bg-warning);
+}
+
+.cs-btn--subtle {
+  background: transparent;
+  border-color: var(--border-secondary);
+  color: var(--text-secondary);
+}
+.cs-btn--subtle:hover:not(:disabled) {
+  background: var(--bg-tertiary);
+  border-color: var(--border-primary);
+  color: var(--text-primary);
+}
+
+.cs-btn--primary {
+  background: var(--accent-tint);
+  color: var(--text-info);
+  border-color: color-mix(in srgb, var(--accent-solid) 36%, transparent);
+  font-weight: 600;
+}
+.cs-btn--primary:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--accent-solid) 22%, transparent);
+  border-color: color-mix(in srgb, var(--accent-solid) 50%, transparent);
+}
+
+.cs-btn--danger {
+  background: var(--bg-danger);
+  color: var(--led-red);
+  border-color: color-mix(in srgb, var(--led-red) 34%, transparent);
+}
+.cs-btn--danger:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--led-red) 20%, transparent);
+  border-color: color-mix(in srgb, var(--led-red) 52%, transparent);
+}
+
+.cs-btn-done {
+  color: var(--led-green) !important;
+  border-color: color-mix(in srgb, var(--led-green) 42%, transparent) !important;
+  background: var(--bg-success) !important;
+}
+
+.cs-spin-smooth {
+  animation: cs-spin var(--dur-spin) linear infinite;
+}
+
+.cs-check-pop {
+  animation: cs-check-pop var(--dur-fast) var(--ease-arrive) both;
+}
+
+/* Segmented Tabs (28px rail, spring thumb) */
+.cs-tabs {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 28px;
+  padding: 2px;
+  gap: 2px;
+  background: var(--bg-tertiary);
+  border: 1px solid var(--border-secondary);
+  border-radius: var(--radius-md);
+}
+
+.cs-tabs-thumb {
+  position: absolute;
+  top: 2px;
+  bottom: 2px;
+  left: 0;
+  border-radius: var(--radius-sm);
+  background: var(--bg-primary);
+  border: 1px solid var(--border-secondary);
+  box-shadow: var(--shadow-thumb);
+  transition:
+    transform var(--dur-view) var(--ease-spring),
+    width var(--dur-view) var(--ease-spring),
+    opacity var(--dur-fast) ease;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.cs-tab {
+  position: relative;
+  z-index: 1;
+  border: none;
+  background: transparent;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  cursor: pointer;
+  white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  transition: color var(--dur-fast) ease;
+}
+
+.cs-tab:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.cs-tab[aria-selected="true"] {
+  color: var(--text-primary);
+  font-weight: 600;
+}
+
+.cs-tab:hover:not([aria-selected="true"]):not(:disabled) {
+  color: var(--text-primary);
+}
+
+/* Frosted Glass Popover & Select Menu */
+.cs-popover-anchor {
+  position: relative;
+  display: inline-flex;
+}
+
+.cs-popover {
+  position: fixed;
+  top: 0;
+  left: 0;
+  min-width: 184px;
+  max-width: min(340px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  padding: 6px;
+  border-radius: var(--radius-lg);
+  background: var(--surface-glass);
+  backdrop-filter: blur(var(--blur-glass));
+  -webkit-backdrop-filter: blur(var(--blur-glass));
+  border: 1px solid var(--border-primary);
+  box-shadow: var(--shadow-popover);
+  z-index: 90;
+  transform-origin: top left;
+  animation: cs-pop-in var(--dur-fast) var(--ease-spring) backwards;
+}
+
+.cs-popover--closing {
+  animation: cs-pop-out var(--dur-close) var(--ease-snap) forwards;
+  pointer-events: none;
+}
+
+.cs-select-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 28px;
+  min-width: 100px;
+  padding: 0 8px 0 10px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-secondary);
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-fast) ease,
+    border-color var(--dur-fast) ease;
+}
+
+.cs-select-trigger:hover {
+  background: var(--bg-tertiary);
+  border-color: var(--border-primary);
+}
+
+.cs-select-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  min-width: 148px;
+}
+
+.cs-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  text-align: left;
+  border: none;
+  background: transparent;
+  padding: 5px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--fs-sm);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-hover);
+}
+
+.cs-select-option:hover {
+  background: var(--bg-tertiary);
+}
+
+.cs-select-option[aria-selected="true"] {
+  background: var(--accent-tint);
+  color: var(--text-info);
+  font-weight: 600;
+}
+
+/* Top-Center Frosted Glass Toast Pill (Pi Slice signature — never blocks bottom composer) */
+.cs-toast {
+  position: fixed;
+  top: 48px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 120;
+  max-width: min(380px, calc(100vw - 24px));
+  padding: 7px 13px 7px 11px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-primary);
+  background: var(--surface-glass-strong);
+  backdrop-filter: blur(var(--blur-glass));
+  -webkit-backdrop-filter: blur(var(--blur-glass));
+  color: var(--text-primary);
+  font-size: 12.5px;
+  line-height: 1.3;
+  box-shadow: var(--shadow-popover);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  user-select: none;
+  animation: cs-toast-in 160ms var(--ease-spring) both;
+}
+
+.cs-toast--closing {
+  pointer-events: none;
+  animation: cs-toast-out 140ms ease-in forwards;
+}
+
+.cs-toast-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-solid);
+}
+
+.cs-toast-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cs-toast--ok .cs-toast-dot {
+  background: var(--led-green);
+}
+
+.cs-toast--warn {
+  border-color: color-mix(in srgb, var(--led-orange) 45%, var(--border-primary));
+  background: color-mix(in srgb, var(--bg-warning) 92%, var(--bg-primary));
+  color: var(--text-warning);
+}
+.cs-toast--warn .cs-toast-dot {
+  background: var(--led-orange);
+}
+
+.cs-toast--err {
+  border-color: color-mix(in srgb, var(--led-red) 48%, var(--border-primary));
+  background: color-mix(in srgb, var(--bg-danger) 92%, var(--bg-primary));
+  color: var(--text-danger);
+}
+.cs-toast--err .cs-toast-dot {
+  background: var(--led-red);
+}
+
+.cs-skeleton {
+  position: relative;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--bg-tertiary);
+}
+
+.cs-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    color-mix(in srgb, var(--text-primary) 7%, transparent) 50%,
+    transparent 100%
+  );
+  animation: cs-shimmer var(--dur-shimmer) linear infinite;
+}

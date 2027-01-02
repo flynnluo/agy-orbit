@@ -1,0 +1,12 @@
+{
+  "agy-nudge": {
+    "enabled": true,
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "./bin/agy-nudge",
+        "timeout": 10
+      }
+    ]
+  }
+}

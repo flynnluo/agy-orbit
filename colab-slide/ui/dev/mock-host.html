@@ -1,0 +1,20 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>colab-slide mock host</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1115; overflow: hidden; }
+  iframe { border: 0; width: 100vw; height: 100vh; display: block; }
+</style>
+</head>
+<body>
+<!--
+  Mock MCP-Apps host for ../../dist/app.html  (SEP-1865 style postMessage JSON-RPC).
+  Usage: mock-host.html?scenario=single&theme=dark   (scenarios: empty single split running error webwatch queue)
+-->
+<iframe id="app" title="colab-slide"></iframe>
+<script src="fixtures.js"></script>
+<script src="mock-host.js"></script>
+</body>
+</html>

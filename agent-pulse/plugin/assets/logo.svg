@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Agent Pulse">
+  <title>Agent Pulse</title>
+  <rect x="4" y="21" width="11.5" height="28" rx="5.75" fill="#F09082"/>
+  <rect x="19" y="7" width="11.5" height="50" rx="5.75" fill="#4D9ABF"/>
+  <rect x="34" y="15" width="11.5" height="40" rx="5.75" fill="#F1BE58"/>
+  <rect x="49" y="25" width="11.5" height="24" rx="5.75" fill="#63A997"/>
+</svg>

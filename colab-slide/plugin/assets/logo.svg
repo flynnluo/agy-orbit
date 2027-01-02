@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Colab Slide">
+  <title>Colab Slide</title>
+  <path d="M 8 32 A 12 12 0 0 1 32 32" stroke="#E37400" stroke-width="8.5" stroke-linecap="butt"/>
+  <path d="M 32 32 A 12 12 0 0 0 56 32" stroke="#E37400" stroke-width="8.5" stroke-linecap="butt"/>
+  <path d="M 8 32 A 12 12 0 0 0 32 32" stroke="#F9AB00" stroke-width="8.5" stroke-linecap="butt"/>
+  <path d="M 32 32 A 12 12 0 0 1 56 32" stroke="#F9AB00" stroke-width="8.5" stroke-linecap="butt"/>
+</svg>

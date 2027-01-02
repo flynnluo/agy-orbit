@@ -1,0 +1,8 @@
+{
+  "enabled": true,
+  "calls_threshold": 7,
+  "active_seconds_threshold": 105,
+  "min_calls_for_time": 3,
+  "max_llm_nudges_per_turn": 4,
+  "consec_ignored_cap": 2
+}
